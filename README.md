@@ -23,7 +23,13 @@ On Linux (with systemd) or a Mac:
 curl -fsSL https://edvin.github.io/afk/install.sh | sh
 ```
 
-Then run `afk`. Ctrl+B and `d` leaves, and `afk help` lists the commands. For Windows, and for building it yourself, see [the docs](https://edvin.github.io/afk/docs/start.html).
+On Windows, in PowerShell:
+
+```powershell
+irm https://edvin.github.io/afk/install.ps1 | iex
+```
+
+Then run `afk`. Ctrl+B and `d` leaves, and `afk help` lists the commands. To build it yourself, see [the docs](https://edvin.github.io/afk/docs/start.html).
 
 It's new. It has been tested a lot, but not used by many people yet.
 

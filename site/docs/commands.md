@@ -9,6 +9,7 @@
 | `afk` | Opens the session you were in last. |
 | `afk a [name]` | Opens a session, or the list to pick from. |
 | `afk ls [--json]` | Lists the sessions. |
+| `afk info <name> [--json]` | All about one: [an agent's model, context, turns and tokens](agents.md#how-an-agent-is-doing) too. |
 | `afk new shell [name]` | Starts a shell. |
 | `afk new claude [name]` | Starts an agent. Also `codex` and `kimi`. [Its options](agents.md#start-an-agent). |
 | `afk run <name> -- <command>` | Starts any other program. `--rm` removes the session when the program ends well, and `--boot` starts it again after a reboot. |

@@ -32,6 +32,12 @@ const api = async (path, body) => {
 const el = (t, text, cls) => { const e = document.createElement(t); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const short = (p) => (info.home && p.startsWith(info.home) ? "~" + p.slice(info.home.length) : p);
 const gb = (b) => (b >= 1e9 ? (b / 2 ** 30).toFixed(1) + " GB" : Math.round(b / 2 ** 20) + " MB");
+const count = (n) => (n < 1000 ? String(n) : n < 999500 ? Math.round(n / 1000) + "k" : (n / 1e6).toFixed(1) + "M");
+const full = (s) => (s.window && s.context ? Math.min(100, Math.floor((s.context * 100) / s.window)) : null);
+const context = (s) => (full(s) != null ? full(s) + "%" : s.context ? count(s.context) : "");
+// claude-opus-5-6 as opus 5.6; others by the name they have.
+const model = (m) => (m?.startsWith("claude-") ? m.slice(7).replace(/-\d{8}$/, "").replace(/((?:-\d+)+)$/, (v) => " " + v.slice(1).replaceAll("-", ".")) : m || "");
+const since = (ms) => { const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? "" : m < 60 ? " " + m + " min" : " " + Math.floor(m / 60) + " h"; };
 const kinds = { claude: "Claude Code", codex: "Codex", kimi: "Kimi", shell: "Shell", command: "Command" };
 const say = (t) => { $("#say").hidden = !t; $("#say").textContent = t || ""; };
 
@@ -59,10 +65,10 @@ function list() {
     if (d) { b.style.marginLeft = d + "rem"; b.style.width = `calc(100% - ${d}rem)`; b.title = "Started by " + (info.sessions.find((p) => p.id === s.parent)?.name ?? ""); }
     b.setAttribute("aria-current", String(s.id === open));
     const crash = s.state === "ended" && s.code !== 0;
-    const over = s.state === "ended" || s.state === "lost", does = over ? "ended" : s.state === "running" ? { busy: "working", waiting: "needs you" }[s.turn] || "" : s.state;
+    const over = s.state === "ended" || s.state === "lost", does = over ? "ended" : s.state === "running" ? ({ busy: "working", waiting: "needs you" }[s.turn] || "") + (s.turn === "busy" && s.turn_at ? since(s.turn_at) : "") : s.state;
     b.classList.toggle("off", over);
     const what = whatIs(s);
-    b.append(mark(what), el("b", s.name), el("span", does || (s.memory ? gb(s.memory) : ""), "st " + (crash ? "crash" : s.state === "running" ? s.turn : s.state)), el("small", over ? s.why : [kinds[what] || what, s.account, short(s.cwds?.[0] || s.cwd)].filter(Boolean).join(" · ")));
+    b.append(mark(what), el("b", s.name), el("span", does || (s.memory ? gb(s.memory) : ""), "st " + (crash ? "crash" : s.state === "running" ? s.turn : s.state)), el("small", over ? s.why : [model(s.model) || kinds[what] || what, context(s), s.account, short(s.cwds?.[0] || s.cwd)].filter(Boolean).join(" · ")));
     b.onclick = () => show(s.id);
     return b;
   }));
@@ -78,6 +84,11 @@ function bar(s) {
   $("#info").textContent = [s.state === "shell" ? "a shell in its place" : over ? s.why : s.title || kinds[s.kind] || s.kind, short(s.cwd || "")].filter(Boolean).join(" · ");
   $("#acct").hidden = s.kind !== "claude" && s.kind !== "codex";
   $("#acct").textContent = s.account || "default";
+  const now = info.sessions.find((x) => x.id === s.id) || s, f = full(now);
+  $("#full").hidden = !now.context || over;
+  $("#full").textContent = [model(now.model), context(now)].filter(Boolean).join(" · ");
+  $("#full").title = `${count(now.context || 0)} tokens in its context${now.window ? " of " + count(now.window) : ""}${now.effort ? ", " + now.effort + " effort" : ""}`;
+  $("#full").className = f >= 85 ? "st crash" : f >= 70 ? "st waiting" : "st";
   $("#resume").hidden = $("#shell").hidden = !over;
   $("#resume").textContent = s.kind === "claude" || s.kind === "codex" ? "Resume" : "Start again";
 }

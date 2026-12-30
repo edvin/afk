@@ -31,13 +31,35 @@ To give every agent the same arguments, put them in the [settings](settings.md#a
 `afk ls` shows each session's state:
 
 ```
-NAME        KIND           STATE    FOR  MEMORY  PROCS  FOLDER
-checkout    claude (work)  busy     12m  0.6G    9      ~/code/webshop
-  tests     claude helper  idle     3m   0.4G    5      ~/code/webshop-wt/tests
-search      codex          waiting  1m   0.3G    4      ~/code/api
+NAME        KIND           STATE       FOR  MODEL          CONTEXT  MEMORY  PROCS  FOLDER
+checkout    claude (work)  busy 12m    2h   opus 5.6       272k     0.6G    9      ~/code/webshop
+  tests     claude helper  idle        1h   opus 5.6       53k      0.4G    5      ~/code/webshop-wt/tests
+search      codex          waiting 1m  3h   gpt-6.3-astra  41%      0.3G    4      ~/code/api
 ```
 
-`busy` is working, `idle` is done, and `waiting` needs an answer from you.
+`busy` is working, `idle` is done, and `waiting` needs an answer from you. The time after it is how long it has been so.
+
+## How an agent is doing
+
+`afk ls` also shows each agent's model and how much is in its context, and so do the browser and the bar under an open session. For more:
+
+```sh
+afk info search
+```
+
+```
+search        Codex
+State         busy 12m
+Model         gpt-6.3-astra, medium effort
+Context       41%: 106k of 258k tokens
+Compacted     2 times
+Turns         34, 3h 10m of work
+Tokens        1.9M read, 48.2M more from the cache, 310k written
+```
+
+Codex says how much room it has, so you see its context in percent, which turns yellow at 70% and red at 85%. Claude Code only says how many tokens there are.
+
+These numbers come from the files the agents keep themselves. What can't be found there is left out. It can take a few seconds for a new agent, or 15 on a Mac, before they show.
 
 ## After a crash
 

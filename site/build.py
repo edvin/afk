@@ -83,7 +83,7 @@ def markdown(src, page):
 shutil.rmtree('out', ignore_errors=True)
 os.makedirs('out/docs')
 shutil.copytree('img', 'out/img')
-for f in ('site.css', 'front.js', 'install.sh'): shutil.copy(f, 'out')
+for f in ('site.css', 'front.js', 'install.sh', 'install.ps1'): shutil.copy(f, 'out')
 for f in ('docs.css', 'docs.js'): shutil.copy(f, 'out/docs')
 open('out/.nojekyll', 'w').close()
 

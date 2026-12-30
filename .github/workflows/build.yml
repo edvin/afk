@@ -52,6 +52,12 @@ jobs:
             macos-latest)     t=aarch64-apple-darwin ;;
           esac
           cargo test --release --locked --target $t
+      - name: The installer, in both kinds of PowerShell
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 5
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File test_install.ps1 out/afk-windows-x86_64.exe
+          pwsh -NoProfile -File test_install.ps1 out/afk-windows-x86_64.exe
       - name: afk for real
         timeout-minutes: 12
         run: |

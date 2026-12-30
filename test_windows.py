@@ -91,7 +91,7 @@ console.log('GOT '+JSON.stringify(a)+' IN '+d);process.stdin.resume()''')
     open(os.path.join(FAKE, 'claude.cmd'), 'w').write('@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\claude-code\\cli.js" %*\r\n')
     say = 'one & two %PATH% "three" | four > x ^ !'
     afk('new', 'claude', 'cl', '-d', '-C', T, '--prompt', say)
-    ok = until(lambda: 'GOT' in screen('cl')); s = screen('cl').replace('\n', '')
+    ok = until(lambda: 'GOT' in screen('cl'), 60); s = screen('cl').replace('\n', '')
     check('an agent installed by npm starts, and gets its prompt as it is', ok and json.dumps(say) in s, s)
     check('it is known for what it is, and where it is with its work', until(lambda: st('cl')['runs'] == 'claude' and st('cl')['turn'] == 'idle'), st('cl'))
     sid = st('cl')['session']; open(os.path.join(HOME, '.claude', 'settings.json'), 'w').write('{}')

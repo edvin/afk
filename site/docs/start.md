@@ -12,6 +12,12 @@ curl -fsSL https://edvin.github.io/afk/install.sh | sh
 
 This fetches the latest [release](https://github.com/edvin/afk/releases), checks it, and puts it in `~/.local/bin`, which must be on your `PATH`. If `afk version` answers, you're done. Run the same line again to get a newer version.
 
+On Windows, in PowerShell (see [Windows](windows.md)):
+
+```powershell
+irm https://edvin.github.io/afk/install.ps1 | iex
+```
+
 You can [read the script](https://edvin.github.io/afk/install.sh) first, or [build afk yourself](#build-it-yourself).
 
 On Linux, afk needs systemd: each session runs as a service of your own user. That's what keeps it going when you log out of SSH, once this is on:
@@ -21,8 +27,6 @@ sudo loginctl enable-linger $USER
 ```
 
 The agents aren't part of afk. Install [Claude Code](https://code.claude.com) or [Codex](https://github.com/openai/codex) the usual way, and afk finds them on your `PATH`.
-
-> For Windows, see [its own page](windows.md).
 
 ## Your first session
 

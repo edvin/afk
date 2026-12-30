@@ -2,7 +2,7 @@
 //! here as well (as the keeper keeps it) and drawn from that, so switching, scrolling back, selecting and the list of
 //! sessions work the same whatever runs in it.
 
-use crate::{accounts::{self, Account}, client::{self, New}, keeper::{frame, read_frame}, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
+use crate::{accounts::{self, Account}, client::{self, New}, facts, keeper::{frame, read_frame}, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
 use serde_json::json;
 use std::{
     io::{self, BufReader, IsTerminal, Write},
@@ -724,7 +724,10 @@ impl View {
         };
         let dir = self.folder();
         let dir = if dir == home().to_string_lossy() { "~".into() } else { dir.rsplit(std::path::is_separator).next().filter(|d| !d.is_empty()).unwrap_or("/").to_string() };
+        // Of an agent, how much is in its context: yellow and red as it fills up, where it says what there's room for.
+        let full = (self.st.state == "running").then(|| self.all.iter().find(|s| s.id == self.id)).flatten().filter(|s| s.context > 0).map(|s| pill(t, match facts::percent(s) { Some(85..) => t.red, Some(70..) => t.yellow, _ => t.num }, ico("\u{f035b}", "%"), &facts::context(s).trim_end_matches(if p { '%' } else { ' ' }), t.tab));
         let mut right = vec![pill(t, t.rose, ico("\u{f07b}", "/"), &cut(&dir, 24), t.tab), pill(t, t.mauve, ico("\u{f048b}", "@"), &cut(&crate::serve::hostname(), 28), t.tab), pill(t, t.sky, ico("\u{f00f0}", "-"), &clock(), t.tab)];
+        if let Some(f) = full { right.insert(2, f) }
         let tabs: Vec<(String, usize)> = self.all.iter().enumerate().map(|(i, s)| {
             let on = s.id == self.id;
             let (colour, mark) = match (s.state.as_str(), s.turn.as_str()) {
@@ -738,8 +741,9 @@ impl View {
             if what.is_empty() { tab } else { (tab.0.replacen(&format!("m {what} "), &format!("m \x1b[38;2;{tint}m{what}\x1b[38;2;{}m ", t.text), 1), tab.1) }
         }).collect();
         let sum = |v: &[(String, usize)]| v.iter().map(|x| x.1 + 1).sum::<usize>();
-        // What there's least need of goes first: the folder, the machine, the time.
-        while !right.is_empty() && left.1 + 1 + sum(&tabs) + sum(&right) > w { right.remove(0); }
+        // What there's least need of goes first: the folder, the machine, the time, the context.
+        let some = right.len() > 3;
+        while !right.is_empty() && left.1 + 1 + sum(&tabs) + sum(&right) > w { right.remove(if some && right.len() == 2 { 1 } else { 0 }); }
         let room = w.saturating_sub(left.1 + 1 + sum(&right));
         let on = self.all.iter().position(|s| s.id == self.id).unwrap_or(0);
         // More tabs than fit: a stretch of them with the open one in it.
@@ -784,9 +788,11 @@ impl View {
                     let sc = match state { "waiting" => t.yellow, "busy" => t.blue, "ended" | "lost" => t.red, _ => t.dim };
                     let d = s.cwds.first().unwrap_or(&s.cwd);
                     let d = d.strip_prefix(&hm).map(|r| format!("~{r}")).unwrap_or(d.clone());
-                    let d = cut(&d, wide.saturating_sub(26 + 9 + 9 + 4));
-                    let line = format!("{}{what:<2}{}{name:<24}{}{:<9}{}{state:<9}{}{d}", c(tint), c(if i == *at { t.mauve } else { t.text }), c(t.dim), cut(if s.runs.is_empty() || s.state == "ended" { &s.kind } else { &s.runs }, 8), c(sc), c(t.dim));
-                    lines.push((if i == *at { format!("\x1b[48;2;{}m{line}", t.on) } else { line }, 44 + d.chars().count()));
+                    let long = crate::does(s);
+                    let full = if s.state == "running" { facts::context(s) } else { String::new() };
+                    let d = cut(&d, wide.saturating_sub(26 + 9 + 12 + 6 + 2));
+                    let line = format!("{}{what:<2}{}{name:<24}{}{:<9}{}{:<12}{}{full:<6}{d}", c(tint), c(if i == *at { t.mauve } else { t.text }), c(t.dim), cut(if s.runs.is_empty() || s.state == "ended" { &s.kind } else { &s.runs }, 8), c(sc), if state.is_empty() { "" } else { &long }, c(t.dim));
+                    lines.push((if i == *at { format!("\x1b[48;2;{}m{line}", t.on) } else { line }, 53 + d.chars().count()));
                 }
                 if f.is_empty() { lines.push((format!("{}No session like that", c(t.dim)), 20)) }
             }

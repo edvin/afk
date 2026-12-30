@@ -5,7 +5,7 @@
 //! a type byte, a length (4 bytes, big-endian) and the content. To the keeper: `i` typed input, `r` new size
 //! ("cols rows"). From it: `o` output, `s` status (JSON), `x` the session was removed.
 
-use crate::{accounts, agents, kept, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
+use crate::{accounts, agents, facts, kept, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -82,6 +82,7 @@ struct Keep {
     /// When it was last given something to do (ms), and the file its conversation is in.
     asked: u64,
     file: Option<std::path::PathBuf>,
+    facts: facts::Reader,
     /// What was last put on record of its screen.
     shown: String,
 }
@@ -106,7 +107,7 @@ pub fn main(id: &str, moved: bool, check: bool, back: bool) -> Res<()> {
         for p in &m.sids { group.leads(*p) }
         let ago = |s: u64| t0.checked_sub(Duration::from_secs(s)).unwrap_or(t0);
         let st = Status { build, clients: 0, ..m.st };
-        let k: K = Arc::new(Mutex::new(Keep { spec, st, screen, group, clients: vec![], next: 0, run: m.run, master: None, input: None, ended: t0, crashes: m.crashes.iter().map(|s| ago(*s)).collect(), ooms: m.ooms, asked: m.asked, file: None, again: m.again, turning: false, unsent: m.unsent, socket: m.socket, shown: String::new() }));
+        let k: K = Arc::new(Mutex::new(Keep { spec, st, screen, group, clients: vec![], next: 0, run: m.run, master: None, input: None, ended: t0, crashes: m.crashes.iter().map(|s| ago(*s)).collect(), ooms: m.ooms, asked: m.asked, file: None, facts: Default::default(), again: m.again, turning: false, unsent: m.unsent, socket: m.socket, shown: String::new() }));
         let pid = lock(&k).st.pid;
         if let (Some(fd), Some(pid)) = (m.master, pid) { follow(&k, lock(&k), pid, Term::handed(fd)?) }
         if let Some(wait) = m.again { again(&k, m.run, wait) }
@@ -120,7 +121,7 @@ pub fn main(id: &str, moved: bool, check: bool, back: bool) -> Res<()> {
         let size = Size { cols: 120, rows: 40 };
         let st = Status { id: spec.id.clone(), name: spec.name.clone(), called: spec.called.clone().unwrap_or_else(|| spec.name.clone()), kind: spec.kind.clone(), cwd: spec.cwd.clone(), account: spec.account.clone(), parent: spec.parent.clone(), helper: spec.helper, session: spec.session.clone(), created: spec.created, since: now(), memory_limit: spec.memory, cols: size.cols, rows: size.rows, build, ..Default::default() };
         let light = config()?.theme == "light";
-        let k: K = Arc::new(Mutex::new(Keep { spec, st, screen: Screen::new(size, light), group, clients: vec![], next: 0, run: 0, master: None, input: None, ended: t0, crashes: vec![], ooms: 0, asked: now_ms(), file: None, again: None, turning: false, unsent: false, socket: l.number(), shown: String::new() }));
+        let k: K = Arc::new(Mutex::new(Keep { spec, st, screen: Screen::new(size, light), group, clients: vec![], next: 0, run: 0, master: None, input: None, ended: t0, crashes: vec![], ooms: 0, asked: now_ms(), file: None, facts: Default::default(), again: None, turning: false, unsent: false, socket: l.number(), shown: String::new() }));
         match kept::get(id).filter(|_| back) { Some(r) => bring_back(&k, r.ended), None => start(&k, false) }
         (k, l)
     };
@@ -540,6 +541,7 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             let mut t = g.turn(false);
             if t.state == "busy" && agents::menu(&g.screen.text(0)) { t.state = "waiting".into() }
             (g.st.turn, g.st.turn_at) = (t.state, t.at);
+            { let g = &mut *g; g.facts.read(g.file.as_deref(), &mut g.st) }
             g.st.memory = g.group.memory();
             g.st.runs = g.master.as_ref().and_then(|m| m.front(pid, &g.group)).unwrap_or_default();
             g.st.clients = g.clients.len();
@@ -847,6 +849,7 @@ fn watch(k: &K) {
         if g.st.pid == Some(pid) && g.spec.session.as_ref() != Some(&id) {
             g.spec.session = Some(id.clone());
             g.file = None;
+            facts::none(&mut g.st);
             g.st.session = Some(id);
             let _ = save(&g.spec);
             g.record(None);

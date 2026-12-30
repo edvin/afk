@@ -1,6 +1,7 @@
 mod accounts;
 mod agents;
 mod client;
+mod facts;
 mod keeper;
 mod kept;
 mod screen;
@@ -35,6 +36,7 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
   afk a                                    the same, with the list of sessions up to pick from
   afk a <name>                             open one; Ctrl+B then d leaves it running, then ? shows the other keys
   afk ls [--json]                          what's here
+  afk info <name> [--json]                 all about one: an agent's model, context, turns and tokens too
   afk rm <name>...                         end it and everything it started, at once
                                           (an agent's helpers, the sessions it started, too)
       --worktrees        and its git worktrees, those that hold nothing of their own
@@ -250,6 +252,7 @@ fn run(a: &[String]) -> Res<()> {
             Some(n) => view::open(n, false),
             None => view::open(&view::last().ok_or("No sessions here. `afk` starts one.")?, true),
         },
+        "info" => { let j = o.flag(&["--json"]); info(&one(o.done(1)?)?, j) }
         "screen" => {
             let h = o.value(&["--history"])?.map(|h| h.parse::<u64>().map_err(|_| format!("{h} isn't a number"))).transpose()?.unwrap_or(0);
             let (j, ansi) = (o.flag(&["--json"]), o.flag(&["--ansi"]));
@@ -367,6 +370,48 @@ fn ago(t: u64) -> String {
     match s { 0..=59 => format!("{s}s"), 60..=3599 => format!("{}m", s / 60), 3600..=86399 => format!("{}h", s / 3600), _ => format!("{}d", s / 86400) }
 }
 
+/// What it's at, and for how long an agent has been at work or waiting.
+fn does(s: &Status) -> String {
+    if s.state != "running" || s.turn.is_empty() { return s.state.clone() }
+    if s.turn_at > 0 && s.turn != "idle" { format!("{} {}", s.turn, ago(s.turn_at / 1000)) } else { s.turn.clone() }
+}
+
+fn info(name: &str, as_json: bool) -> Res<()> {
+    let spec = load(name)?;
+    let s: Status = serde_json::from_value(client::ask(&spec.id, json!({ "op": "status" }))?).map_err(|e| e.to_string())?;
+    let file = agents::transcript(&spec);
+    let all = file.as_ref().map(|f| facts::totals(&s.kind, f)).transpose().map_err(|e| e.to_string())?;
+    if as_json {
+        let mut v = serde_json::to_value(&s).unwrap();
+        v["file"] = json!(file);
+        v["totals"] = json!(all);
+        println!("{}", serde_json::to_string_pretty(&v).unwrap());
+        return Ok(())
+    }
+    let mut rows = vec![];
+    let mut put = |k: &str, v: String| if !v.is_empty() { rows.push([k.to_string(), v]) };
+    let kind = match s.kind.as_str() { "claude" => "Claude Code", "codex" => "Codex", "kimi" => "Kimi", "shell" => "a shell", _ => "a command" };
+    put(&s.name, match &s.account { Some(a) => format!("{kind}, on {a}"), None => kind.into() });
+    put("State", if s.state == "ended" { s.why.clone() } else { does(&s) });
+    put("Model", [facts::model(&s.model), if s.effort.is_empty() { String::new() } else { format!("{} effort", s.effort) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "));
+    put("Context", match facts::percent(&s) { Some(p) => format!("{p}%: {} of {} tokens", facts::count(s.context), facts::count(s.window)), None if s.context > 0 => format!("{} tokens", facts::count(s.context)), None => String::new() });
+    if let Some(t) = &all {
+        if t.compacted > 0 { put("Compacted", many(t.compacted as usize, "time")) }
+        let m = t.worked / 60_000;
+        if t.turns > 0 { put("Turns", format!("{}, {} of work", t.turns, if m >= 60 { format!("{}h {}m", m / 60, m % 60) } else { format!("{m}m") })) }
+        if t.input + t.output > 0 { put("Tokens", format!("{} read, {} more from the cache, {} written", facts::count(t.input), facts::count(t.cached), facts::count(t.output))) }
+    }
+    put("Started", format!("{} ago", ago(s.created)));
+    if s.restarts > 0 { put("Crashed", many(s.restarts, "time")) }
+    let procs = format!("{} process{}", s.processes, if s.processes == 1 { "" } else { "es" });
+    match s.memory { Some(m) => put("Memory", format!("{:.1}G in {procs}", m as f64 / (1u64 << 30) as f64)), None => put("Running", procs) }
+    put("Folder", s.cwds.first().unwrap_or(&s.cwd).clone());
+    put("Conversation", s.session.clone().unwrap_or_default());
+    put("In", file.map(|f| f.display().to_string()).unwrap_or_default());
+    table(&rows);
+    Ok(())
+}
+
 /// Helpers under the session that started them.
 fn tree(l: Vec<Status>) -> Vec<(usize, Status)> {
     fn put(l: &[Status], of: Option<&str>, d: usize, out: &mut Vec<(usize, Status)>) {
@@ -385,15 +430,20 @@ fn ls(as_json: bool) -> Res<()> {
     if as_json { println!("{}", serde_json::to_string_pretty(&l).unwrap()); return Ok(()) }
     if l.is_empty() { println!("No sessions here. `afk new claude <name>` or `afk new shell` starts one."); return Ok(()) }
     let h = home().to_string_lossy().to_string();
-    let mut rows = vec![["NAME", "KIND", "STATE", "FOR", "MEMORY", "PROCS", "FOLDER"].map(String::from)];
+    let agents = l.iter().any(|s| s.context > 0 || !s.model.is_empty());
+    let mut rows = vec![["NAME", "KIND", "STATE", "FOR", "MODEL", "CONTEXT", "MEMORY", "PROCS", "FOLDER"].map(String::from)];
     for (depth, s) in tree(l) {
         let mem = s.memory.map(|m| format!("{:.1}G", m as f64 / (1u64 << 30) as f64)).unwrap_or_else(|| "-".into());
         let mem = match s.memory_limit { Some(l) if l < 1 << 30 => format!("{mem}/{}M", l >> 20), Some(l) => format!("{mem}/{:.0}G", l as f64 / (1u64 << 30) as f64), None => mem };
-        let st = if s.state == "ended" { s.why } else if s.state == "running" && !s.turn.is_empty() { s.turn } else { s.state };
+        let dash = |x: String| if x.is_empty() { "-".into() } else { x };
+        let (model, full) = (dash(facts::model(&s.model)), dash(facts::context(&s)));
+        let st = if s.state == "ended" { s.why } else { does(&s) };
         let st = match s.to { Some(a) => format!("{st}, then to {a}"), None => st };
         let kind = match s.account { Some(a) => format!("{} ({a})", s.kind), None if s.helper => format!("{} helper", s.kind), None => s.kind };
-        rows.push([format!("{}{}", "  ".repeat(depth), s.name), kind, st, ago(s.since), mem, s.processes.to_string(), s.cwd.strip_prefix(&h).map(|r| format!("~{r}")).unwrap_or(s.cwd.clone())]);
+        rows.push([format!("{}{}", "  ".repeat(depth), s.name), kind, st, ago(s.since), model, full, mem, s.processes.to_string(), s.cwd.strip_prefix(&h).map(|r| format!("~{r}")).unwrap_or(s.cwd.clone())]);
     }
+    // Without an agent there's nothing to say of one.
+    if !agents { table(&rows.into_iter().map(|[a, b, c, d, _, _, e, f, g]| [a, b, c, d, e, f, g]).collect::<Vec<_>>()); return Ok(()) }
     table(&rows);
     Ok(())
 }

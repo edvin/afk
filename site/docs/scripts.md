@@ -46,6 +46,7 @@ afk wait nightly --timeout 60 && afk rm nightly
 
 ```sh
 afk ls --json
+afk info review --json
 afk account --json
 afk wt --json
 ```

@@ -78,6 +78,11 @@ pub struct Status {
     /// busy, idle or waiting (for an answer in its terminal), when the agent says.
     pub turn: String,
     pub turn_at: u64,
+    /// The agent's model, how hard it thinks, and the tokens in its context and room for them: 0 when it doesn't say.
+    pub model: String,
+    pub effort: String,
+    pub context: u64,
+    pub window: u64,
     /// The folders its processes are in.
     pub cwds: Vec<String>,
     pub cols: u16,

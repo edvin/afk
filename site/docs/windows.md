@@ -4,9 +4,19 @@ afk is the same program on Windows. It passes its automatic tests there, but it'
 
 ## Install
 
-Download `afk-windows-x86_64.exe` from the [latest release](https://github.com/edvin/afk/releases/latest), rename it to `afk.exe`, and put it in a folder that's on your `PATH`. It isn't signed, so Windows may ask if you trust it.
+In PowerShell:
 
-To build it yourself, you need Git and [Rust](https://rustup.rs). In PowerShell:
+```powershell
+irm https://edvin.github.io/afk/install.ps1 | iex
+```
+
+This fetches the latest [release](https://github.com/edvin/afk/releases), checks it, puts it in `.local\bin` in your user folder, and adds that to your `PATH`. Run the same line again to get a newer version. Sessions that are running keep the one they have.
+
+You can [read the script](https://edvin.github.io/afk/install.ps1) first, or download `afk-windows-x86_64.exe` from the [latest release](https://github.com/edvin/afk/releases/latest) yourself. It isn't signed, so Windows may ask if you trust it.
+
+### Build it yourself
+
+You need Git and [Rust](https://rustup.rs):
 
 ```powershell
 git clone https://github.com/edvin/afk
@@ -16,9 +26,7 @@ mkdir -Force $HOME\.local\bin
 copy target\release\afk.exe $HOME\.local\bin
 ```
 
-Add `%USERPROFILE%\.local\bin` to your `PATH`.
-
-A running `afk.exe` can't be overwritten. To install a new version, rename the old file first, then put the new one in its place.
+Then add `%USERPROFILE%\.local\bin` to your `PATH`. A running `afk.exe` can't be overwritten: rename the old file first, then put the new one in its place.
 
 ## What's different
 

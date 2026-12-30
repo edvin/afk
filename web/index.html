@@ -39,7 +39,7 @@ nav footer{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;padding:.6rem;bo
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #bar{display:flex;align-items:center;gap:.5rem;padding:.5rem .7rem .5rem 1rem;border-bottom:1px solid var(--line);min-height:3.1rem}
 #bar h2{font-size:1rem;margin:0;white-space:nowrap}.pill{border-radius:99px;padding:.1rem .6rem;font-size:.8rem;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border:0;white-space:nowrap}button.pill:hover{background:color-mix(in srgb,var(--accent) 28%,transparent)}
-#info{color:var(--soft);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#full{font-size:.85rem;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}#full:not([hidden])+#info:not(:empty)::before{content:"· "}#info{color:var(--soft);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #back{display:none}
 #term{flex:1;min-height:0;background:var(--term);overflow:hidden}
 #term .xterm{height:100%;padding:.5rem 0 .3rem .6rem}
@@ -67,7 +67,7 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
 <div id="out" hidden><div><h1>This browser isn't signed in</h1><p>Run <code>afk key</code> on this machine and open the link it gives.</p></div></div>
 <nav aria-label="Sessions"><header><h1 id="host">afk</h1><button class="main" id="add">New</button></header><div id="list"></div><footer><button id="accts">Accounts</button><button id="trees">Worktrees</button></footer></nav>
 <main>
-  <div id="bar" hidden><button id="back">Back</button><h2 id="name"></h2><button class="pill" id="acct" title="The account it runs on: move it to another" hidden></button><span id="info"></span>
+  <div id="bar" hidden><button id="back">Back</button><h2 id="name"></h2><button class="pill" id="acct" title="The account it runs on: move it to another" hidden></button><span id="full" hidden></span><span id="info"></span>
     <button id="resume" hidden>Resume</button><button id="shell" hidden>Shell here</button><button id="rm" class="bad">Remove</button></div>
   <div id="say" role="status" hidden></div>
   <div id="term" hidden></div>
