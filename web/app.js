@@ -86,7 +86,7 @@ function bar(s) {
   $("#acct").textContent = s.account || "default";
   const now = info.sessions.find((x) => x.id === s.id) || s, f = full(now);
   $("#full").hidden = !now.context || over;
-  $("#full").textContent = [model(now.model), context(now)].filter(Boolean).join(" · ");
+  $("#full").textContent = [model(now.model), context(now)].filter(Boolean).join(" · ") + " ·";
   $("#full").title = `${count(now.context || 0)} tokens in its context${now.window ? " of " + count(now.window) : ""}${now.effort ? ", " + now.effort + " effort" : ""}`;
   $("#full").className = f >= 85 ? "st crash" : f >= 70 ? "st waiting" : "st";
   $("#resume").hidden = $("#shell").hidden = !over;
@@ -100,7 +100,14 @@ async function load() {
 
 function terminal() {
   if (term) return;
-  term = new Terminal({ fontFamily: 'ui-monospace, "SF Mono", Menlo, "Cascadia Mono", "DejaVu Sans Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "Symbols Nerd Font Mono", monospace', fontSize: innerWidth < 700 ? 12 : 13, scrollback: 5000, theme: themes[dark.matches ? "dark" : "light"], macOptionIsMeta: true, minimumContrastRatio: 4.5, vtExtensions: { kittyKeyboard: true } });
+  term = new Terminal({ allowProposedApi: true, fontFamily: 'ui-monospace, "SF Mono", Menlo, "Cascadia Mono", "DejaVu Sans Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "Symbols Nerd Font Mono", monospace', fontSize: innerWidth < 700 ? 12 : 13, scrollback: 5000, theme: themes[dark.matches ? "dark" : "light"], macOptionIsMeta: true, minimumContrastRatio: 4.5, vtExtensions: { kittyKeyboard: true } });
+  // How many columns a character takes, as afk and the programs in it count: an emoji takes two. xterm's own count is from
+  // before most of them, its addon's from before the newest.
+  new Unicode11Addon.Unicode11Addon().activate({ unicode: { register(p) {
+    const w = p.wcwidth.bind(p);
+    p.wcwidth = (c) => ((c >= 0x1f90c && c <= 0x1f9ff) || (c >= 0x1fa70 && c <= 0x1faff) || (c >= 0x1f6d5 && c <= 0x1f6df) ? 2 : w(c));
+    term.unicode.register(p); term.unicode.activeVersion = p.version;
+  } } });
   fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($("#term"));

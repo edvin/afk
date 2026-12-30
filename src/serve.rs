@@ -157,6 +157,7 @@ fn handle(s: TcpStream, key: &str, waiting: Waiting) -> io::Result<()> {
             "/app.js" => Some((js, "Cache-Control: no-store\r\n", include_bytes!("../web/app.js"))),
             "/xterm.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/xterm.js"))),
             "/xterm.css" => Some(("text/css", "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/xterm.css"))),
+            "/unicode.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/addon-unicode11.js"))),
             "/fit.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/addon-fit.js"))),
             "/webgl.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/addon-webgl.js"))),
             _ => None,

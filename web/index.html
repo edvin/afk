@@ -39,7 +39,7 @@ nav footer{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;padding:.6rem;bo
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #bar{display:flex;align-items:center;gap:.5rem;padding:.5rem .7rem .5rem 1rem;border-bottom:1px solid var(--line);min-height:3.1rem}
 #bar h2{font-size:1rem;margin:0;white-space:nowrap}.pill{border-radius:99px;padding:.1rem .6rem;font-size:.8rem;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border:0;white-space:nowrap}button.pill:hover{background:color-mix(in srgb,var(--accent) 28%,transparent)}
-#full{font-size:.85rem;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}#full:not([hidden])+#info:not(:empty)::before{content:"· "}#info{color:var(--soft);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#full{font-size:.85rem;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}#info{color:var(--soft);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #back{display:none}
 #term{flex:1;min-height:0;background:var(--term);overflow:hidden}
 #term .xterm{height:100%;padding:.5rem 0 .3rem .6rem}
@@ -91,6 +91,6 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
   <form id="acnew"><select name="kind" aria-label="Kind"><option value="claude">Claude login</option><option value="claude key">Claude API key</option><option value="codex">Codex login</option><option value="codex key">Codex API key</option></select><input name="account" placeholder="another account: a name, like work" aria-label="Name of the new account" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" title="lowercase letters, digits and -" required><button>Add</button></form>
   <div class="end"><button id="acx" class="main">Done</button></div></dialog>
 <dialog id="wt"><h2>Worktrees</h2><p class="err" role="alert" hidden></p><ul></ul><div class="end"><button id="wtx" class="main">Done</button></div></dialog>
-<script src="/xterm.js"></script><script src="/fit.js"></script><script src="/webgl.js"></script><script src="/app.js"></script>
+<script src="/xterm.js"></script><script src="/unicode.js"></script><script src="/fit.js"></script><script src="/webgl.js"></script><script src="/app.js"></script>
 </body>
 </html>
