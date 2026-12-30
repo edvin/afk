@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="afk keeps named terminal sessions running for your shells and coding agents.">
+<title>afk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238839ef'/%3E%3Cpath d='M8 11l5 5-5 5M16 22h8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+<header class="hero w" id="s0">
+  <div class="links"><a href="docs/start.html">Docs</a><a href="https://github.com/edvin/afk">GitHub</a></div>
+  <div class="top">
+    <h1 aria-label="afk">afk<i aria-hidden="true"></i></h1>
+    <div><p class="slogan">Go to lunch. Your&nbsp;agents&nbsp;won't.</p>
+    <p>afk keeps terminal sessions running for your shells and coding agents, like a tmux made for Claude Code and Codex. Leave, and they carry on. Come back from the terminal or a browser.</p>
+    <p class="go"><a class="big" href="docs/start.html">Get started</a><a href="docs/tmux.html">Compared to tmux</a></p></div>
+  </div>
+  {{shot hero "A terminal with an agent splitting up a checkout page. The bar at the bottom has a tab for each of seven sessions." small=hero-s eager}}
+</header>
+
+<section class="w" id="s1">
+  <div class="lead"><div><span class="no"><b>1</b><span>tabs</span></span><h2>Everything that's running, on one bar</h2></div>
+  <div><p>Each session is a tab. Its number is blue while the agent works, yellow when it needs you, and red when it has ended. Click a tab, or press <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd> and its number.</p>
+  <p>Too many tabs? <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd> then <kbd>s</kbd> gives you the list. Type a few letters to find the one you want.</p>
+    <p class="more"><a href="docs/sessions.html">Sessions and keys</a></p></div></div>
+  <div class="two keys">
+    <figure>{{shot list "The list of sessions over a terminal: name, program, state and folder for each. The one called notes is waiting." small=list-s}}<figcaption>The list. “notes” has a question and is waiting.</figcaption></figure>
+    <figure>{{shot keys "The keys after Ctrl+B: next, previous, find, new shell, accounts, rename, remove, leave." crop z=114% l=-6%}}<figcaption>You don't have to remember the keys. <kbd>?</kbd> shows them.</figcaption></figure>
+  </div>
+</section>
+
+<section class="w" id="s2" style="--c:var(--rose)">
+  <div class="side r">
+    <div class="t"><span class="no"><b>2</b><span>themes</span></span><h2>Dark or light</h2>
+    <p>Both are Catppuccin: Mocha for the dark, Latte for the light. Agents that ask for the background colour get the right answer, so they can match.</p>
+    <p class="mono">Drag across the picture to compare.</p>
+    <p class="more"><a href="docs/settings.html#the-theme">Settings</a></p></div>
+    <figure><div class="split" id="split">{{img dark/theme "The same session in the dark theme and in the light one."}}{{img light/theme ""}}<input type="range" min="0" max="100" value="50" aria-label="How much of the dark theme to show"></div><div class="names" aria-hidden="true"><span>Mocha</span><span>Latte</span></div></figure>
+  </div>
+</section>
+
+<section class="w" id="s3" style="--c:var(--green)">
+  <div class="side">
+    <div class="t"><span class="no"><b>3</b><span>agents</span></span><h2>One line starts an agent</h2>
+    <p>Pick the folder, the account and the model, and give it a task if you have one. Or fill in the form in the browser.</p>
+    <p>If Claude Code or Codex crashes, afk starts it again in the same conversation, up to three times an hour.</p>
+    <ul class="cmd"><li>afk new claude checkout<small>an agent called checkout, in this folder</small></li><li>afk new codex search -C ~/code/api<small>another one, somewhere else</small></li><li>afk new shell<small>just a shell</small></li><li>afk run dev -- npm run dev<small>any other program</small></li></ul>
+    <p class="more"><a href="docs/agents.html">Agents</a></p></div>
+    <figure class="mid">{{shot new "The form for a new session: kind, name, folder, git worktree, account, model and task."}}</figure>
+  </div>
+</section>
+
+<section class="w" id="s4" style="--c:var(--blue)">
+  <div class="side r">
+    <div class="t"><span class="no"><b>4</b><span>helpers</span></span><h2>Agents can get help</h2>
+    <p>An agent can start another agent for a piece of its work. The helper gets a session of its own, listed under the one that started it. You can open it and see what it's doing.</p>
+    <p>When it's done, its answer goes back to the agent that asked.</p>
+    <ul class="cmd"><li>afk helper codex docs -- "Update docs/checkout.md"</li></ul>
+    <p class="more"><a href="docs/helpers.html">Helpers</a></p></div>
+    <figure class="mid">{{shot tree "The session list in the browser. The helpers tests and docs are indented under checkout."}}<figcaption>“tests” and “docs” were started by “checkout”.</figcaption></figure>
+  </div>
+</section>
+
+<section class="w" id="s5" style="--c:var(--peach)">
+  <div class="lead"><div><span class="no"><b>5</b><span>accounts</span></span><h2>Used up one account? Move to the next</h2></div>
+  <div><p>Keep several Claude and Codex accounts side by side, each with its own login or API key. For logins, afk shows how much is used.</p>
+  <p>Move an agent, and it goes on in the same conversation. Claude Code on Linux moves in the middle of a job, without a restart. Your settings and skills are shared between the accounts.</p>
+    <p class="more"><a href="docs/accounts.html">Accounts</a></p></div></div>
+  <div class="two wide-only">
+    <figure>{{shot acc "The accounts box in the terminal: four Claude accounts, with how much of each is used."}}<figcaption><kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd> then <kbd>a</kbd>: the accounts, who's on them, and what's used.</figcaption></figure>
+    <figure>{{shot move "The account called personal, with three agents that can be moved to it."}}<figcaption>Open one to move an agent over. If it's busy, it moves when it's done.</figcaption></figure>
+  </div>
+  <figure class="phone-only" style="margin-top:1.75rem">{{shot ph-acc "The accounts in the browser, with bars for how much of each is used."}}<figcaption>The same accounts in the browser.</figcaption></figure>
+</section>
+
+<section class="w" id="s6" style="--c:var(--yellow)">
+  <div class="side">
+    <div class="t"><span class="no"><b>6</b><span>worktrees</span></span><h2>Two agents, one repo, no fighting</h2>
+    <p>Add <code>--worktree</code> and the session gets a git worktree of its own, on a branch with its name.</p>
+    <p>afk remembers who made which. It only removes a worktree when everything in it is safe somewhere else too.</p>
+    <ul class="cmd"><li>afk new claude invoices --worktree</li><li>afk wt</li></ul>
+    <p class="more"><a href="docs/worktrees.html">Worktrees</a></p></div>
+    <figure>{{shot wt "The worktrees: one has a file that isn't committed and can't be removed, the other holds nothing of its own and can." small=wt-s}}<figcaption>“gift-cards” has work that is nowhere else, so there's no Remove button.</figcaption></figure>
+  </div>
+</section>
+
+<section class="w" id="s7" style="--c:var(--sky)">
+  <div class="lead"><div><span class="no"><b>7</b><span>browser</span></span><h2>The same sessions, from the sofa</h2></div>
+  <div><p><code>afk serve</code> puts your sessions on a web page. These are the real terminals, live, and you can type in them. Answer a question from your phone and put it back in your pocket.</p>
+  <p>It's plain HTTP with a secret link to sign in, so keep it on your own machine or inside a VPN such as WireGuard.</p>
+    <p class="more"><a href="docs/browser.html">In the browser</a></p></div></div>
+  <div class="web">
+    <figure>{{shot web "afk in a desktop browser: the sessions on the left, a live terminal on the right."}}</figure>
+    <figure>{{shot ph-term "afk on a phone: an agent asks whether it may run a command." phone}}</figure>
+  </div>
+</section>
+
+<section class="w" id="s8" style="--c:var(--mauve)">
+  <div class="side r">
+    <div class="t"><span class="no"><b>8</b><span>start to end</span></span><h2>Stays until you say so</h2>
+    <p>Install a new afk and run <code>afk upgrade</code>. Every session moves to the new version while the programs in it keep running. Nothing is restarted.</p>
+    <p class="more"><a href="docs/reboots.html#install-a-new-version-of-afk">New versions</a></p></div>
+    <figure>{{shot up "afk upgrade moves seven sessions to the new version. afk ls shows them all still running." crop z=112%}}</figure>
+  </div>
+  <div class="side" style="margin-top:clamp(3rem,6vw,5rem)">
+    <div class="t"><h2>Even when the machine restarts</h2>
+    <p>After a reboot, your sessions come back with the same names, in the same order. Claude Code and Codex are in their conversations, waiting for you. Shells are in their folders.</p>
+    <p class="more"><a href="docs/reboots.html">Reboots</a></p></div>
+    <div class="term" role="img" aria-label="afk boot on is run, the machine restarts, and afk ls shows the sessions back."><pre><b>❯</b> afk boot on
+Sessions come back when this machine starts.
+
+<b>❯</b> sudo reboot
+<i>…</i>
+
+<b>❯</b> afk ls
+NAME      KIND           STATE    FOR
+checkout  claude (work)  <em>idle</em>     1m
+search    codex          <em>idle</em>     1m
+notes     claude         <em>idle</em>     1m
+webshop   shell          running  1m</pre></div>
+  </div>
+  <div class="side" style="margin-top:clamp(3rem,6vw,5rem)">
+    <div class="t"><h2>Then it's really gone</h2>
+    <p>Removing a session also ends what it started: helpers, dev servers, the lot.</p>
+    <p>On Linux you can also set a limit, so one hungry agent can't take all the memory:</p>
+    <ul class="cmd"><li>afk new claude big-import --memory 8G</li></ul></div>
+    <figure>{{shot end "A box asks: Remove checkout? Everything running in it is stopped, 2 helpers too." crop z=126% l=-13%}}</figure>
+  </div>
+</section>
+
+<section class="w" id="s9" style="--c:var(--red)">
+  <div class="side">
+    <div class="t"><span class="no"><b>9</b><span>scripts</span></span><h2>Works in scripts too</h2>
+    <p>What you can do by hand, a script or an agent can do as well.</p>
+    <ul class="cmd"><li>afk send<small>type into a session</small></li><li>afk screen<small>read what's on it</small></li><li>afk wait<small>wait until the agent is done, and get its answer</small></li><li>afk helper --wait<small>start a helper and wait for it, in one go</small></li></ul>
+    <p class="more"><a href="docs/scripts.html">Scripts</a></p></div>
+    <figure>{{shot script "A helper is asked to fix typos, then to run the tests. Its answers are printed in the shell." crop z=125%}}</figure>
+  </div>
+</section>
+</main>
+<section class="w install" id="install">
+  <h2>Try it</h2>
+  <p>On Linux or a Mac. You'll want Claude Code or Codex too, if you want agents.</p>
+  <ul class="cmd"><li>curl -fsSL https://edvin.github.io/afk/install.sh | sh</li><li>afk</li></ul>
+  <p class="more"><a href="docs/start.html">Get started</a></p>
+</section>
+<footer><div class="w"><p class="slogan">That's it. Go for a walk.</p>
+<p>afk is one small program, written in Rust, for Mac and Linux. It runs on <a href="docs/windows.html">Windows</a> too, but that's new. MIT licence. <a href="docs/start.html">Docs</a> · <a href="https://github.com/edvin/afk">GitHub</a></p>
+<p>The pictures are real screenshots of afk on a made-up machine. The agents in them are stand-ins, and so are the shop, the accounts and the numbers.</p></div></footer>
+<nav aria-label="On this page"><div>{{nav}}</div></nav>
+<dialog aria-label="Picture in full size"><div></div></dialog>
+<script src="front.js"></script>
+</body>
+</html>
