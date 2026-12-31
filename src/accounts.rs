@@ -373,7 +373,8 @@ fn read_sign_in(text: &str, i: &mut SignIn) {
         i.state = "failed".into();
         // From where it was asked for the code on: what came of it.
         let from = ls[..n].iter().rposition(|l| l.starts_with("Paste code here") || l.contains("https://")).map_or(0, |p| p + 1);
-        i.said = ls[from..n].iter().filter(|l| !l.ends_with('…')).rev().take(3).rev().map(|l| if l.ends_with(['.', '!', '?', ':']) { l.to_string() } else { format!("{l}.") }).collect::<Vec<_>>().join(" ");
+        let said: Vec<&str> = ls[from..n].iter().copied().filter(|l| !l.ends_with('…')).collect();
+        i.said = said[said.len().saturating_sub(3)..].iter().map(|l| if l.ends_with(['.', '!', '?', ':']) { l.to_string() } else { format!("{l}.") }).collect::<Vec<_>>().join(" ");
         return;
     }
     let link = ls.iter().rev().find_map(|l| l.find("https://").map(|p| l[p..].split_whitespace().next().unwrap_or("").to_string())).unwrap_or_default();
