@@ -146,7 +146,7 @@ function join() {
   clearTimeout(retryTimer);
   if (ws) { ws.onclose = ws.onmessage = null; ws.close(); }
   const name = open, p = fit.proposeDimensions() || { cols: 100, rows: 30 };
-  const w = (ws = new WebSocket(`ws://${location.host}/ws/${name}?cols=${p.cols}&rows=${p.rows}`, ["afk", key]));
+  const w = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${name}?cols=${p.cols}&rows=${p.rows}`, ["afk", key]));
   w.binaryType = "arraybuffer";
   w.onopen = () => { retry = 0; say(""); term.focus(); };
   w.onmessage = (m) => {

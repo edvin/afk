@@ -2,10 +2,10 @@
 //! and the keeper. Whatever says or does anything needs the machine's key (~/.config/afk/key). The page keeps it in its own
 //! storage and sends it along; it's no cookie, which a browser would give to every other port of this address too.
 
-use crate::{client::{self, New}, keeper::{frame, read_frame}, spec::*, sys};
+use crate::{client::{self, New}, keeper::{frame, read_frame}, spec::*, sys, wire::{self, Tls, Wire}};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap, fs, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, TcpListener, TcpStream},
+    collections::HashMap, fs, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex}, thread, time::{Duration, Instant},
 };
 use tungstenite::{protocol::{Role, WebSocketConfig}, Message, WebSocket};
@@ -30,11 +30,19 @@ fn tickets() -> Res<std::path::PathBuf> {
 
 /// A link that signs one browser in, once, within a minute: the address of the running server with a ticket on it.
 pub fn ticket() -> Res<String> {
-    let at = fs::read_to_string(run_dir()?.join("served")).map_err(|_| "The sessions here aren't served to browsers (`afk serve`).".to_string())?;
-    if std::net::TcpStream::connect_timeout(&at.trim().parse().map_err(|_| "odd address".to_string())?, Duration::from_secs(2)).is_err() { return Err("The web server isn't running (`afk serve`).".into()) }
+    let at = served().ok_or("The sessions here aren't served to browsers (`afk serve`).")?;
+    let a = at.split_once("://").map_or(at.as_str(), |(_, a)| a);
+    if !a.to_socket_addrs().is_ok_and(|mut l| l.any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok())) { return Err("The web server isn't running (`afk serve`).".into()) }
     let t = random_hex(24);
     sys::private(fs::OpenOptions::new().create_new(true).write(true)).open(tickets()?.join(&t)).and_then(|mut f| f.write_all(now().to_string().as_bytes())).map_err(|e| e.to_string())?;
-    Ok(format!("http://{}/#ticket={t}", at.trim()))
+    Ok(format!("{at}/#ticket={t}"))
+}
+
+/// Where the sessions are served, or were last.
+pub fn served() -> Option<String> {
+    let at = fs::read_to_string(run_dir().ok()?.join("served")).ok()?.trim().to_string();
+    // One from before HTTPS wrote the address alone.
+    Some(if at.contains("://") { at } else { format!("http://{at}") })
 }
 
 fn redeem(t: &str) -> bool {
@@ -51,17 +59,20 @@ pub fn main(addr: &str) -> Res<()> {
     std::env::set_var("AFK_SERVE", "1");
     crate::kept::restore_and_say(true);
     let k = key()?;
+    let tls = Arc::new(Tls::of(addr)?);
     let l = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
-    fs::write(run_dir()?.join("served"), l.local_addr().map_err(|e| e.to_string())?.to_string()).map_err(|e| e.to_string())?;
-    println!("afk is at http://{addr} (`afk key` gives the link that signs a browser in)");
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let at = wire::url(&format!("{}:{port}", addr.rsplit_once(':').map_or(addr, |(h, _)| h)));
+    fs::write(run_dir()?.join("served"), &at).map_err(|e| e.to_string())?;
+    println!("afk is at {at} (`afk key` gives the link that signs a browser in)");
     sys::many_files();
     let door = Door::default();
     for s in l.incoming() {
         // Out of files, most likely: some will be closed soon.
         let Ok(s) = s else { thread::sleep(Duration::from_millis(100)); continue };
         let Some(wait) = s.peer_addr().ok().and_then(|a| door.enter(a.ip())) else { continue };
-        let k = k.clone();
-        let _ = thread::Builder::new().spawn(move || { let _ = handle(s, &k, wait); });
+        let (k, tls) = (k.clone(), tls.clone());
+        let _ = thread::Builder::new().spawn(move || { let _ = handle(s, (*tls).as_ref(), &k, wait); });
     }
     Ok(())
 }
@@ -85,17 +96,6 @@ impl Drop for Waiting {
     }
 }
 
-/// The connection, read from until a set time and no longer.
-struct Until(TcpStream, Instant);
-impl Read for Until {
-    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let left = self.1.saturating_duration_since(Instant::now());
-        if left.is_zero() { return Err(io::ErrorKind::TimedOut.into()) }
-        self.0.set_read_timeout(Some(left))?;
-        self.0.read(b)
-    }
-}
-
 struct Req { method: String, path: String, query: String, head: Vec<(String, String)>, body: Vec<u8> }
 impl Req {
     fn h(&self, n: &str) -> &str { self.head.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str()).unwrap_or("") }
@@ -106,7 +106,7 @@ impl Req {
     fn q(&self, n: &str) -> Option<&str> { self.query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == n).map(|(_, v)| v) }
 }
 
-fn read(r: &mut BufReader<Until>, key: &str) -> io::Result<Option<Req>> {
+fn read(r: &mut BufReader<Wire>, key: &str) -> io::Result<Option<Req>> {
     let mut lim = r.take(32 << 10);
     let mut line = String::new();
     if lim.read_line(&mut line)? == 0 { return Ok(None) }
@@ -136,20 +136,22 @@ fn host_ok(h: &str) -> bool {
     n == "localhost" || n.parse::<IpAddr>().is_ok() || config().is_ok_and(|c| c.hosts.iter().any(|(k, v)| k == n || v.rsplit('@').next() == Some(n)))
 }
 
-fn reply(s: &mut TcpStream, code: &str, kind: &str, extra: &str, body: &[u8]) -> io::Result<()> {
-    s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:; img-src 'self' data:\r\n{extra}\r\n", body.len()).as_bytes())?;
-    s.write_all(body)
+fn reply(r: &mut BufReader<Wire>, code: &str, kind: &str, extra: &str, body: &[u8]) -> io::Result<()> {
+    let s = r.get_mut();
+    s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:\r\n{extra}\r\n", body.len()).as_bytes())?;
+    s.write_all(body)?;
+    s.flush()
 }
 
-fn handle(s: TcpStream, key: &str, waiting: Waiting) -> io::Result<()> {
+fn handle(s: TcpStream, tls: Option<&Tls>, key: &str, waiting: Waiting) -> io::Result<()> {
     s.set_nodelay(true)?;
     s.set_write_timeout(Some(Duration::from_secs(20)))?;
     let mut _waiting = Some(waiting);
-    let mut r = BufReader::new(Until(s.try_clone()?, Instant::now() + Duration::from_secs(5)));
-    let mut s = s;
+    let mut r = BufReader::new(Wire::new(s, tls, Instant::now() + Duration::from_secs(5))?);
     while let Some(q) = read(&mut r, key)? {
         let html = "text/html; charset=utf-8";
-        if !host_ok(q.h("host")) { return reply(&mut s, "421 Misdirected Request", "text/plain", "", b"Open this by its address.\n") }
+        // With a certificate, a browser has made sure of the name.
+        if tls.is_none() && !host_ok(q.h("host")) { return reply(&mut r, "421 Misdirected Request", "text/plain", "", b"Open this by its address.\n") }
         let js = "text/javascript; charset=utf-8";
         // The page itself holds nothing, and is there to take the key from the link it's opened by. Older ones kept the key in a cookie.
         let page: Option<(&str, &str, &[u8])> = match q.path.as_str() {
@@ -162,40 +164,42 @@ fn handle(s: TcpStream, key: &str, waiting: Waiting) -> io::Result<()> {
             "/webgl.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/addon-webgl.js"))),
             _ => None,
         };
-        if let Some((kind, extra, body)) = page.filter(|_| q.method == "GET") { reply(&mut s, "200 OK", kind, extra, body)?; continue }
+        if let Some((kind, extra, body)) = page.filter(|_| q.method == "GET") { reply(&mut r, "200 OK", kind, extra, body)?; continue }
         let origin = q.h("origin");
-        if !(origin.is_empty() || origin == format!("http://{}", q.h("host"))) { return reply(&mut s, "403 Forbidden", "text/plain", "", b"Not from this page.\n") }
+        if !(origin.is_empty() || origin == format!("{}://{}", if tls.is_some() { "https" } else { "http" }, q.h("host"))) { return reply(&mut r, "403 Forbidden", "text/plain", "", b"Not from this page.\n") }
         if q.path == "/api/redeem" && q.method == "POST" {
             let t = serde_json::from_slice::<Value>(&q.body).unwrap_or_default();
-            if redeem(t["ticket"].as_str().unwrap_or("")) { reply(&mut s, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "key": key }).to_string().as_bytes())?; continue }
+            if redeem(t["ticket"].as_str().unwrap_or("")) { reply(&mut r, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "key": key }).to_string().as_bytes())?; continue }
         }
-        if !q.knows(key) { return reply(&mut s, "403 Forbidden", "text/plain", "", b"This needs the key (`afk key`).\n") }
+        if !q.knows(key) { return reply(&mut r, "403 Forbidden", "text/plain", "", b"This needs the key (`afk key`).\n") }
         _waiting = None;
-        r.get_mut().1 = Instant::now() + Duration::from_secs(60);
+        r.get_mut().until(Instant::now() + Duration::from_secs(60));
         if let Some(name) = q.path.strip_prefix("/ws/") {
             let accept = tungstenite::handshake::derive_accept_key(q.h("sec-websocket-key").as_bytes());
-            let c = match client::connect(name) { Ok(c) => c, Err(e) => return reply(&mut s, "404 Not Found", "text/plain", "", e.as_bytes()) };
+            let c = match client::connect(name) { Ok(c) => c, Err(e) => return reply(&mut r, "404 Not Found", "text/plain", "", e.as_bytes()) };
+            let mut s = r.into_inner();
             s.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{}\r\n", if q.h("sec-websocket-protocol").split(',').any(|p| p.trim() == "afk") { "Sec-WebSocket-Protocol: afk\r\n" } else { "" }).as_bytes())?;
-            s.set_write_timeout(None)?;
+            s.flush()?;
+            s.no_waiting()?;
             return bridge(s, c, &q);
         }
         if q.method == "POST" {
             let a = serde_json::from_slice(&q.body).map_err(|e| e.to_string()).and_then(|b| act(&q.path, &b));
             let (code, a) = match a { Ok(v) => ("200 OK", v), Err(e) => ("400 Bad Request", json!({ "error": e })) };
-            reply(&mut s, code, "application/json", "Cache-Control: no-store\r\n", a.to_string().as_bytes())?;
+            reply(&mut r, code, "application/json", "Cache-Control: no-store\r\n", a.to_string().as_bytes())?;
             continue;
         }
         match q.path.as_str() {
             "/api/ls" => {
                 let l = client::list().map(|l| json!({ "host": hostname(), "home": home().to_string_lossy(), "linux": sys::LIMITS, "accounts": { "claude": crate::accounts::names("claude")[1..], "codex": crate::accounts::names("codex")[1..] }, "sessions": l })).unwrap_or_else(|e| json!({ "error": e }));
-                reply(&mut s, "200 OK", "application/json", "Cache-Control: no-store\r\n", l.to_string().as_bytes())?
+                reply(&mut r, "200 OK", "application/json", "Cache-Control: no-store\r\n", l.to_string().as_bytes())?
             }
             "/api/accounts" => {
                 let l = crate::accounts::full(crate::accounts::list(&crate::accounts::KINDS));
-                reply(&mut s, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "accounts": l }).to_string().as_bytes())?
+                reply(&mut r, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "accounts": l }).to_string().as_bytes())?
             }
-            "/api/wt" => reply(&mut s, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "worktrees": crate::worktrees::list(&crate::places(), q.q("size").is_some()) }).to_string().as_bytes())?,
-            _ => reply(&mut s, "404 Not Found", "text/plain", "", b"Nothing here.\n")?,
+            "/api/wt" => reply(&mut r, "200 OK", "application/json", "Cache-Control: no-store\r\n", json!({ "worktrees": crate::worktrees::list(&crate::places(), q.q("size").is_some()) }).to_string().as_bytes())?,
+            _ => reply(&mut r, "404 Not Found", "text/plain", "", b"Nothing here.\n")?,
         }
     }
     Ok(())
@@ -238,12 +242,10 @@ fn act(path: &str, b: &Value) -> Res<Value> {
 
 /// The browser's WebSocket and the keeper's socket, joined. While the browser is behind, nothing more is read from the
 /// keeper, which then skips ahead to the screen as it is.
-fn bridge(s: TcpStream, mut c: sys::Conn, q: &Req) -> io::Result<()> {
+fn bridge(s: Wire, mut c: sys::Conn, q: &Req) -> io::Result<()> {
     let n = |k: &str, d: u16| q.q(k).and_then(|v| v.parse::<u16>().ok()).unwrap_or(d);
     c.write_all(format!("{}\n", json!({ "op": "attach", "browser": true, "cols": n("cols", 120), "rows": n("rows", 40) })).as_bytes())?;
-    s.set_read_timeout(None)?;
-    s.set_nonblocking(true)?;
-    let (tfd, cfd) = (sys::fd(&s), sys::fd(&c));
+    let (tfd, cfd) = (sys::fd(s.socket()), sys::fd(&c));
     let mut ws = WebSocket::from_raw_socket(s, Role::Server, Some(WebSocketConfig::default().max_message_size(Some(8 << 20)).write_buffer_size(0)));
     let mut rd = BufReader::with_capacity(1 << 17, c.try_clone()?);
     let (mut behind, mut heard, mut pinged) = (false, Instant::now(), Instant::now());

@@ -34,6 +34,7 @@ jobs:
       - name: Build
         run: |
           mkdir -p out
+          case "${{ matrix.os }}" in ubuntu*) sudo apt-get install -qy musl-tools >/dev/null ;; esac
           one() { rustup target add "$1"; cargo build --release --locked --target "$1"; cp "target/$1/release/afk${3:-}" "out/$2"; }
           case "${{ matrix.os }}" in
             ubuntu-24.04)     one x86_64-unknown-linux-musl  afk-linux-x86_64 ;;

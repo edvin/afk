@@ -9,6 +9,7 @@ mod serve;
 mod spec;
 mod sys;
 mod view;
+mod wire;
 mod worktrees;
 
 use client::New;
@@ -47,7 +48,7 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
       --from <account>   everyone on that one      --best   to the one with the most left (instead of <account>)
   afk upgrade [name]...                    after installing a new afk: have running sessions use it, with everything
                                           in them carrying on
-  afk boot on [--serve <address>:7420]     sessions come back when the machine starts (and are served to browsers);
+  afk boot on [--serve <name>:7420]        sessions come back when the machine starts (and are served to browsers);
                                           without it, when you first run afk. Agents come back in their conversations,
                                           and wait; shells in their folders. off: not any more
   afk restore                              bring back now what's on record and not running
@@ -65,6 +66,7 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
   afk wt [--size]                          git worktrees: whose, and what's in them that is nowhere else
   afk wt rm <path or session>...           remove those that hold nothing of their own
   afk serve [--addr 127.0.0.1:7420]        these sessions in a browser · afk key: the link that signs one in (--new: a new key)
+                                           elsewhere than here it's HTTPS: --addr <name>:7420, with ~/.config/afk/cert.pem and cert.key
 
   afk @<machine> ...                       any of these on another machine, over SSH
 ";
@@ -244,7 +246,7 @@ fn run(a: &[String]) -> Res<()> {
                 Some("on") => { for l in sys::at_boot(true, serve.as_deref())? { println!("{l}") } Ok(()) }
                 Some("off") => { for l in sys::at_boot(false, None)? { println!("{l}") } Ok(()) }
                 None if serve.is_none() => { println!("{}", if sys::is_at_boot() { "Sessions come back by themselves when this machine starts. `afk boot off` stops that." } else { "Sessions come back when you first run `afk` after a restart. `afk boot on` has them come back when the machine starts." }); Ok(()) }
-                _ => Err("afk boot on [--serve <address>:7420], or afk boot off".into()),
+                _ => Err("afk boot on [--serve <name>:7420], or afk boot off".into()),
             }
         }
         "a" | "attach" if { kept::restore_and_say(true); false } => Ok(()),
@@ -285,7 +287,7 @@ fn run(a: &[String]) -> Res<()> {
             if bad > 0 { Err(format!("{bad} of {} not upgraded", w.len())) } else { Ok(()) }
         }
         "ticket" => { println!("{}", serve::ticket()?); Ok(()) }
-        "key" => { let new = o.flag(&["--new"]); let a = o.value(&["--addr"])?.unwrap_or_else(|| "127.0.0.1:7420".into()); println!("http://{a}/#key={}", serve::a_key(new)?); if new { eprintln!("Browsers signed in before aren't any more. A running `afk serve` takes the new key when it's started again.") } Ok(()) }
+        "key" => { let new = o.flag(&["--new"]); let a = o.value(&["--addr"])?.map(|a| wire::url(&a)).or_else(serve::served).unwrap_or_else(|| "http://127.0.0.1:7420".into()); println!("{a}/#key={}", serve::a_key(new)?); if new { eprintln!("Browsers signed in before aren't any more. A running `afk serve` takes the new key when it's started again.") } Ok(()) }
         n if load(n).is_ok() => Err(format!("`afk a {n}` opens {n}.")),
         n => Err(format!("I don't know {n}. `afk help` lists what there is.")),
     }

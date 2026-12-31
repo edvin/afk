@@ -398,7 +398,10 @@ pub fn at_boot(on: bool, serve: Option<&str>) -> Res<Vec<String>> {
     let me = me()?.display().to_string();
     let [restore, web] = units();
     let put = |p: &Path, s: String| fs::create_dir_all(p.parent().unwrap()).and_then(|_| fs::write(p, s)).map_err(|e| format!("{}: {e}", p.display()));
-    if let Some(a) = serve { a.parse::<std::net::SocketAddr>().map_err(|_| format!("{a} isn't an address with a port, like 127.0.0.1:7420"))?; }
+    if let Some(a) = serve {
+        if !a.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) || a.contains(char::is_whitespace) { return Err(format!("{a} isn't an address with a port, like 127.0.0.1:7420")) }
+        crate::wire::Tls::of(a)?;
+    }
     let mut say = vec![];
     if cfg!(target_os = "linux") {
         let ctl = |a: &[&str]| systemctl("systemctl").args(a).output().map_err(|e| format!("systemctl: {e}")).and_then(|o| if o.status.success() { Ok(()) } else { Err(format!("systemctl {}: {}", a.join(" "), String::from_utf8_lossy(&o.stderr).trim())) });
@@ -442,7 +445,7 @@ pub fn at_boot(on: bool, serve: Option<&str>) -> Res<Vec<String>> {
         if let Some(a) = serve { put(&web, plist("afk.web", &[&me, "serve", "--addr", a], "<key>KeepAlive</key><true/>\n"))?; up(&web)?; }
         say.push("Sessions come back when you log in to this Mac.".into());
     }
-    if let Some(a) = serve { say.push(format!("They're served at http://{a} from now on (`afk key` signs a browser in).")) }
+    if let Some(a) = serve { say.push(format!("They're served at {} from now on (`afk key` signs a browser in).", crate::wire::url(a))) }
     Ok(say)
 }
 

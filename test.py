@@ -193,6 +193,41 @@ echo "on $(basename "$C") $how $id $K"; was=$C; while :; do n=$(readlink -f "${C
         try: return get('/')[0]==200
         except Exception: return False
     check('many who only connect are let go of',until(up,12)); [c.close() for c in cs]; sv.kill(); sv.wait()
+    # to a network: with a certificate, or not at all. Written like this it's a name as any other to afk, and no firewall is asked.
+    import ssl; me='LOCALHOST'; os.remove(D+'/served'); was=os.environ['HOME']; os.environ['HOME']=H; C=H+'/.config/afk/'; os.makedirs(C,exist_ok=True); afk('key'); wk=open(C+'key').read().strip()
+    r=subprocess.run([BIN,'serve','--addr',me+':0'],capture_output=True,text=True,timeout=9); check('nothing is served to a network without a certificate',r.returncode!=0 and 'certificate' in r.stderr and not os.path.exists(D+'/served'))
+    def cert(n,san):
+        open(C+'x.cnf','w').write(f'[req]\ndistinguished_name=d\n[d]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n[leaf]\nsubjectAltName={san}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n')
+        o=lambda *a: subprocess.run(['openssl',*a],cwd=C,check=True,capture_output=True)
+        if not os.path.exists(C+'ca.pem'): o('req','-x509','-newkey','rsa:2048','-nodes','-keyout','ca.key','-out','ca.pem','-days','2','-subj','/CN=afk test','-config','x.cnf','-extensions','ca')
+        o('req','-new','-newkey','rsa:2048','-nodes','-keyout',n+'.key','-out','x.csr','-subj','/CN='+n,'-config','x.cnf'); o('x509','-req','-in','x.csr','-CA','ca.pem','-CAkey','ca.key','-CAcreateserial','-out',n+'.pem','-days','2','-extfile','x.cnf','-extensions','leaf')
+    def use(n): [os.replace(shutil.copy(C+n+e,C+'tmp'),C+'cert'+e) for e in('.pem','.key')]
+    cert('other','DNS:other.example'); use('other'); r=subprocess.run([BIN,'serve','--addr',me+':0'],capture_output=True,text=True,timeout=9); check('nor with one for another name',r.returncode!=0 and "isn't for "+me in r.stderr or print(r))
+    cert('mine','DNS:localhost'); cert('newer','DNS:localhost'); use('mine'); sv=subprocess.Popen([BIN,'serve','--addr',me+':0'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); until(lambda:os.path.exists(D+'/served')); time.sleep(.2); at,tk=afk('ticket').split('/#ticket='); port=int(at.rsplit(':',1)[1]); tls=ssl.create_default_context(cafile=C+'ca.pem'); http=u.urlopen; u.urlopen=lambda q,timeout: http(q,timeout=timeout,context=tls)
+    r=get('/api/redeem',{'ticket':tk}); check('with one for this name it is HTTPS',at.startswith('https://'+me) and r[0]==200 and json.loads(r[1])['key']==wk and get('/api/ls',Authorization='Bearer '+wk,Origin=at)[0]==200 and get('/api/ls',Authorization='Bearer '+wk,Origin=at.replace('https','http'))[0]==403 and afk('key').startswith(at+'/#key='))
+    p=socket.create_connection((me,port),5); p.sendall(b'GET / HTTP/1.1\r\nHost: x\r\n\r\n'); p.settimeout(5); 
+    try: x=p.recv(999)
+    except OSError: x=b''
+    check('and nothing without it',b'HTTP' not in x and b'afk' not in x); p.close()
+    def ws(name):
+        c=tls.wrap_socket(socket.create_connection((me,port),5),server_hostname=me); c.sendall(f'GET /ws/{name}?cols=90&rows=20 HTTP/1.1\r\nHost: {me}:{port}\r\nOrigin: {at}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: afk, {wk}\r\n\r\n'.encode()); b=b''
+        while b'\r\n\r\n' not in b: b+=c.recv(1)
+        return c if b' 101 ' in b else None
+    def say(c,t): b=t.encode(); c.sendall(bytes([0x82,0x80|len(b),0,0,0,0])+b)
+    def hears(c,t,secs=20):
+        b=b''; c.settimeout(1); end=time.time()+secs
+        while time.time()<end:
+            try: x=c.recv(1<<16)
+            except (TimeoutError,ssl.SSLWantReadError): continue
+            if not x: break
+            b=b[-200:]+x
+            if t.encode() in b: return True
+        return False
+    afk('new','shell','sec'); c=ws(ident('sec')); say(c,'echo a$((40+2))b\r'); check('a terminal over it',hears(c,'a42b'))
+    use('newer'); d=tls.wrap_socket(socket.create_connection((me,port),5),server_hostname=me); check('a renewed certificate is used at once, and who is there stays',d.getpeercert(True)==ssl.PEM_cert_to_DER_cert(open(C+'newer.pem').read()[open(C+'newer.pem').read().index('-----BEGIN'):])); d.close()
+    open(C+'cert.pem','w').write('half'); d=tls.wrap_socket(socket.create_connection((me,port),5),server_hostname=me); d.close(); check('half of one is not',True)
+    say(c,'seq 1 900000; echo e$((50+5))f\r'); time.sleep(2); cpu=lambda: sum(float(x)*60**i for i,x in enumerate(reversed(subprocess.run(['ps','-o','time=','-p',str(sv.pid)],capture_output=True,text=True).stdout.strip().replace('-',':').split(':')))); say(c,'#'); t0=cpu(); time.sleep(3); t1=cpu(); check('one who doesn\'t read what comes costs nothing',t1-t0<.6 or print(t1-t0)); check('and is caught up after',hears(c,'e55f',40)); c.close()
+    cs=[socket.create_connection((me,port)) for _ in range(300)]; time.sleep(.3); check('many who only connect are let go of, here too',until(up,12)); [c.close() for c in cs]; afk('rm','sec'); sv.kill(); sv.wait(); u.urlopen=http; os.environ['HOME']=was
     js=re.findall(r'^(?:async )?(?:function|const|let) (\w+)',open(os.path.dirname(os.path.abspath(__file__))+'/web/app.js').read(),re.M); check('nothing in the page has the name of something else in it',len(js)==len(set(js)))
     # what a stranger's text, folder or repo could do
     os.environ['HOME']=D+'/home'; os.makedirs(D+'/home',exist_ok=True)
