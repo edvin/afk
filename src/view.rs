@@ -2,7 +2,7 @@
 //! here as well (as the keeper keeps it) and drawn from that, so switching, scrolling back, selecting and the list of
 //! sessions work the same whatever runs in it.
 
-use crate::{accounts::{self, Account}, client::{self, New}, facts, keeper::{frame, read_frame}, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
+use crate::{accounts::{self, Account}, client::{self, New}, facts, keys, keeper::{frame, read_frame}, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
 use serde_json::json;
 use std::{
     io::{self, BufReader, IsTerminal, Write},
@@ -118,7 +118,7 @@ fn cut(s: &str, n: usize) -> String { let s = &shown(s).replace(['\n', '\t'], " 
 // ---- the view ----
 
 #[derive(PartialEq)]
-enum Mode { Plain, Prefix, Pick { typed: String, at: usize }, Name { typed: String, bad: String }, Accounts { at: usize }, NewAccount { kind: String, typed: String, bad: String, key: bool }, Account { kind: String, name: String, at: usize, bad: String, wait: bool }, Sure { at: usize }, Help { at: usize } }
+enum Mode { Plain, Prefix, Pick { typed: String, at: usize }, Name { typed: String, bad: String }, Accounts { at: usize }, NewAccount { kind: String, typed: String, bad: String, key: bool }, Key { kind: String, name: String, typed: String, bad: String, wait: bool, again: bool }, Account { kind: String, name: String, at: usize, bad: String, wait: bool }, Sure { at: usize }, Help { at: usize } }
 
 /// Said when a move waits, and what Enter does then.
 const NOW: &str = ". Enter again moves it now, which stops that.";
@@ -189,7 +189,7 @@ struct View {
 }
 
 /// What comes in from beside: the sessions as they are now, what's known of the accounts, how a move went.
-enum News { All(Vec<Status>), Accounts(Vec<Account>), Moved(String, Res<Option<String>>) }
+enum News { All(Vec<Status>), Accounts(Vec<Account>), Moved(String, Res<Option<String>>), Key(Res<keys::Put>) }
 
 enum After { Go, Left, Removed(String), Gone }
 
@@ -296,6 +296,15 @@ impl View {
                     match n {
                         News::All(l) => self.all = l,
                         News::Accounts(l) => for a in l { if let Some(x) = self.accounts.iter_mut().find(|x| (&x.kind, &x.name) == (&a.kind, &a.name)) { *x = a } },
+                        News::Key(r) => match (&mut self.mode, r) {
+                            (Mode::Key { wait: true, .. }, Ok(p)) => {
+                                self.look_accounts();
+                                self.mode = Mode::Account { kind: p.kind, name: p.account, at: 0, bad: format!("The key …{} is saved. {}", p.ends, p.said), wait: false };
+                            }
+                            (Mode::Key { wait, bad, .. }, Err(e)) if *wait => { *wait = false; *bad = e }
+                            (_, Ok(p)) => self.say(format!("{} runs on the key …{}", p.account, p.ends)),
+                            (_, Err(e)) => self.say(e),
+                        },
                         News::Moved(id, r) => match (&mut self.mode, r) {
                             // Later, or all of them: that's said, with a way to have it now.
                             (Mode::Account { wait, bad, .. }, Ok(Some(t))) if *wait => { *wait = false; *bad = t }
@@ -407,7 +416,8 @@ impl View {
                 let account = Some(name.clone()).filter(|n| n != "default");
                 match client::new(New { kind: kind.clone(), account, cwd: Some(self.folder()), ..Default::default() }) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) }
             }
-            Act::SignIn => match accounts::sign_in(&kind, &name, false, false) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) },
+            Act::SignIn if keys::on(&kind, &name) => self.mode = Mode::Key { kind, name, typed: String::new(), bad: String::new(), wait: false, again: true },
+            Act::SignIn => match accounts::sign_in(&kind, &name, false) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) },
             Act::All(from, _) => {
                 self.mode = Mode::Account { kind: kind.clone(), name: name.clone(), at, bad: String::new(), wait: true };
                 let (tell, wake) = (self.tell.clone(), self.wake.clone());
@@ -482,6 +492,7 @@ impl View {
                 if self.mode == Mode::Plain { pass.extend(&r[..n]) }
                 else if let Mode::Pick { typed, at } = &mut self.mode { typed.extend(String::from_utf8_lossy(&r[..n]).replace("\x1b[201~", "").chars().filter(|c| !c.is_control())); *at = 0 }
                 else if let Mode::NewAccount { typed, .. } = &mut self.mode { typed.extend(String::from_utf8_lossy(&r[..n]).to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-')) }
+                else if let Mode::Key { typed, wait: false, .. } = &mut self.mode { typed.extend(String::from_utf8_lossy(&r[..n]).replace("\x1b[201~", "").chars().filter(char::is_ascii_graphic)) }
                 else if let Mode::Name { typed, .. } = &mut self.mode { typed.extend(String::from_utf8_lossy(&r[..n]).chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))) }
                 i += n;
                 if self.pasting { break }
@@ -598,9 +609,12 @@ impl View {
                 match k {
                     Key::Esc | Key::Ctrl('c') => return Ok(After::Go),
                     Key::Enter if !typed.is_empty() && accounts::names(&kind).contains(&typed) => bad = format!("There's an account {typed} already."),
+                    Key::Enter if key => {
+                        if let Some(e) = Some(&typed).filter(|t| !t.is_empty()).and_then(|t| accounts::name_ok(t).err()) { bad = e } else { self.mode = Mode::Key { kind, name: typed, typed: String::new(), bad, wait: false, again: false }; return Ok(After::Go) }
+                    }
                     // Signed in in a tab of its own, which closes when that's done.
                     Key::Enter => {
-                        match accounts::sign_in(&kind, &typed, key, false) {
+                        match accounts::sign_in(&kind, &typed, false) {
                             Ok(s) => { self.all = brief(); self.go(&s.id); return Ok(After::Go) }
                             Err(e) => bad = e,
                         }
@@ -613,6 +627,23 @@ impl View {
                     _ => {}
                 }
                 self.mode = Mode::NewAccount { kind, typed, bad, key };
+            }
+            Mode::Key { kind, name, mut typed, mut bad, mut wait, again } => {
+                match k {
+                    Key::Esc | Key::Ctrl('c') => return Ok(After::Go),
+                    _ if wait => {}
+                    Key::Enter if typed.is_empty() => bad = "Paste the key first.".into(),
+                    Key::Enter => {
+                        (wait, bad) = (true, String::new());
+                        let (tell, wake, kind, name, key) = (self.tell.clone(), self.wake.clone(), kind.clone(), name.clone(), typed.clone());
+                        std::thread::spawn(move || { let _ = tell.send(News::Key(keys::put(&kind, &name, &key, again))); let _ = tell.send(News::All(brief())); wake.ring(); });
+                    }
+                    Key::Back => { typed.pop(); bad.clear() }
+                    Key::Ctrl('u') => { typed.clear(); bad.clear() }
+                    Key::Ch(c) if c.is_ascii_graphic() => { typed.push(c); bad.clear() }
+                    _ => {}
+                }
+                self.mode = Mode::Key { kind, name, typed, bad, wait, again };
             }
             Mode::Prefix => match k {
                 _ if self.prefix(k) => { if let Some(b) = self.before.clone().filter(|b| self.all.iter().any(|s| s.id == *b)) { self.go(&b); } }
@@ -803,7 +834,7 @@ impl View {
                     if both && i > 0 && self.accounts[i - 1].kind != a.kind { lines.push((String::new(), 0)) }
                     let here = agent && a.name == mine;
                     let (what, tint) = icon(t, &Status { kind: a.kind.clone(), ..Default::default() });
-                    let who = if !a.known { "…".into() } else if !a.signed_in { "not signed in".into() } else if a.email.is_empty() { a.plan.clone() } else { a.email.clone() };
+                    let who = if !a.known { "…".into() } else if !a.signed_in { "not signed in".into() } else if let Some(k) = &a.key { format!("API key …{}", k.ends) } else if a.email.is_empty() { a.plan.clone() } else { a.email.clone() };
                     let (name, who) = (cut(&a.name, 14), cut(&who, 28));
                     let n = self.all.iter().filter(|s| s.kind == a.kind && s.account.as_deref().unwrap_or("default") == a.name).count();
                     let on = if n == 0 { String::new() } else { format!("{n} here") };
@@ -826,6 +857,7 @@ impl View {
                 if let Some(a) = self.accounts.iter().find(|a| a.kind == *kind && a.name == *name) {
                     let who = [if !a.known { "…" } else if !a.signed_in { "not signed in" } else { &a.email }, &a.plan].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
                     let who = cut(&who, 46);
+                    let who = match &a.key { Some(k) => cut(&format!("API key …{} · {}", k.ends, a.note), wide - 2), None => who };
                     let (used, m) = used(t, a, wide.saturating_sub(48));
                     lines.push((format!("{}{who}  {used}", c(t.dim)), who.chars().count() + 2 + m));
                     lines.push((String::new(), 0));
@@ -844,19 +876,19 @@ impl View {
                     let (line, n) = match s {
                         Some(s) => {
                             let (what, tint) = icon(t, s);
-                            let does = match a { _ if s.to.is_some() => format!("moves to {} when it's done", cut(s.to.as_deref().unwrap_or(""), 16)), Act::Open(_) => "open".to_string(), _ => format!("move here from {}", cut(s.account.as_deref().unwrap_or("default"), 16)) };
+                            let does = match a { _ if s.to.is_some() && s.to.as_deref() == Some(s.account.as_deref().unwrap_or("default")) => "restarts when it's done, with the new key".to_string(), _ if s.to.is_some() => format!("moves to {} when it's done", cut(s.to.as_deref().unwrap_or(""), 16)), Act::Open(_) => "open".to_string(), _ => format!("move here from {}", cut(s.account.as_deref().unwrap_or("default"), 16)) };
                             let state = if s.state != "running" { &s.state } else { &s.turn };
                             let sc = match state.as_str() { "waiting" => t.yellow, "busy" => t.blue, "ended" | "lost" => t.red, _ => t.dim };
                             (format!("{}{what} {col}{:<28}{}{state:<10}{}{does}", c(tint), cut(&format!("{}{}", s.name, if s.id == self.id { " (this one)" } else { "" }), 27), c(sc), c(t.dim)), 40 + does.chars().count())
                         }
-                        None => { let x = match a { Act::All(from, n) => format!("⇉ Move all {n} here from {}", cut(from, 16)), Act::New => "+ New agent on it, in this folder".into(), _ => "↻ Sign it in again".into() }; (format!("{col}{x}"), x.chars().count()) }
+                        None => { let x = match a { Act::All(from, n) => format!("⇉ Move all {n} here from {}", cut(from, 16)), Act::New => "+ New agent on it, in this folder".into(), _ if self.accounts.iter().any(|a| a.kind == *kind && a.name == *name && a.key.is_some()) => "↻ Put in another key".into(), _ => "↻ Sign it in again".into() }; (format!("{col}{x}"), x.chars().count()) }
                     };
                     lines.push(row(t, wide, i == at, line, n));
                 }
                 lines.push((String::new(), 0));
                 let (say, colour) = if *wait { ("Moving it over, in the same conversation…".into(), t.blue) }
                     else if bad.ends_with(NOW) { (bad.clone(), t.yellow) }
-                    else if bad.contains(" is on ") || bad.contains(" carries on ") || bad.contains(" moves to ") { (bad.clone(), t.green) }
+                    else if bad.contains(" is on ") || bad.contains(" carries on ") || bad.contains(" moves to ") || bad.contains(" is saved. ") { (bad.clone(), t.green) }
                     else if !bad.is_empty() { (bad.clone(), t.red) }
                     else { ("A moved agent goes on in the same conversation. Esc goes back.".into(), t.dim) };
                 for l in wrap(&say, wide) { let n = l.chars().count(); lines.push((format!("{}{l}", c(colour)), n)) }
@@ -871,6 +903,15 @@ impl View {
                 lines.push((String::new(), 0));
                 let say = cut(if bad.is_empty() { "A name, like work, or none. ↑ ↓ choose how, then Enter." } else { bad }, wide);
                 lines.push((format!("{}{say}", c(if bad.is_empty() { t.dim } else { t.red })), say.chars().count()));
+            }
+            Mode::Key { kind, typed, bad, wait, again, .. } => {
+                // Only its last four are shown, to see that it's the right one.
+                let n = typed.len().min(wide - 4);
+                let end = if typed.len() >= 20 { 4 } else { 0 };
+                lines.push((format!("{}› {}{}{}{}▏", c(t.mauve), c(t.text), "•".repeat(n - end), &typed[typed.len() - end..], c(t.mauve)), 3 + n));
+                lines.push((String::new(), 0));
+                let (say, col) = if *wait { (format!("Asking {} about it…", if kind == "claude" { "Anthropic" } else { "OpenAI" }), t.blue) } else if !bad.is_empty() { (bad.clone(), t.red) } else if *again { ("Paste the new key, then Enter. It's tried before the old one goes.".into(), t.dim) } else { ("Paste it, then Enter. It's tried first, and kept on this machine.".into(), t.dim) };
+                for l in wrap(&say, wide) { let n = l.chars().count(); lines.push((format!("{}{l}", c(col)), n)) }
             }
             Mode::Name { typed, bad } => {
                 lines.push((format!("{}› {}{}{}▏", c(t.mauve), c(t.text), cut(typed, wide - 4), c(t.mauve)), 3 + cut(typed, wide - 4).chars().count()));
@@ -904,7 +945,7 @@ impl View {
             }
             _ => return,
         }
-        let title = match &self.mode { Mode::Help { .. } => format!(" After Ctrl+{}{} ", self.key.to_ascii_uppercase(), if self.key == ']' { " (Ctrl+Å)" } else { "" }), Mode::Name { .. } => format!(" Rename {} ", self.name()), Mode::Account { kind, name, .. } => format!(" {} {name} ", accounts::title(kind)), Mode::Sure { .. } => format!(" Remove {}? ", self.name()), Mode::Accounts { .. } => " Accounts ".into(), Mode::NewAccount { kind, .. } => format!(" New {} account ", accounts::title(kind)), Mode::Pick { .. } => " Sessions ".into(), _ => format!(" {} ", self.name()) };
+        let title = match &self.mode { Mode::Help { .. } => format!(" After Ctrl+{}{} ", self.key.to_ascii_uppercase(), if self.key == ']' { " (Ctrl+Å)" } else { "" }), Mode::Name { .. } => format!(" Rename {} ", self.name()), Mode::Account { kind, name, .. } => format!(" {} {name} ", accounts::title(kind)), Mode::Sure { .. } => format!(" Remove {}? ", self.name()), Mode::Accounts { .. } => " Accounts ".into(), Mode::NewAccount { kind, .. } => format!(" New {} account ", accounts::title(kind)), Mode::Key { kind, name, .. } => format!(" {} API key{}{name} ", accounts::title(kind), if name.is_empty() { "" } else { " · " }), Mode::Pick { .. } => " Sessions ".into(), _ => format!(" {} ", self.name()) };
         let bg = format!("\x1b[0;48;2;{}m", t.base);
         let x = (w - wide - 4) / 2;
         // Room above and below in the small ones.

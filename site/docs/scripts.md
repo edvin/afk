@@ -53,6 +53,16 @@ afk wt --json
 
 Each session has an `id` that never changes, while its name can. Commands take either.
 
+## Add an API key
+
+```sh
+printf %s "$KEY" | afk account add claude work --key --json
+```
+
+The key goes in on standard input, so it's in no command line. You get `account`, `ends` (its last four characters) and `said` (what came of it). If it isn't accepted, the command fails and nothing is changed. `afk account login claude work --key --json` changes the key of an account you have.
+
+In `afk account --json`, an account on a key has a `key` with `ends`, `added`, `worked` (when it was last seen to work) and `state`: `works`, `refused`, `credit` (an agent was told there's none left) or `unknown` (it couldn't be checked just now). In `afk ls --json`, an agent's `trouble` is `no credit` or `key refused` when that was its last answer.
+
 ## Sign in to an account
 
 Another program can sign in to an account too, and show the link and the code its own way:

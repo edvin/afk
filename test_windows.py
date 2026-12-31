@@ -166,7 +166,7 @@ for part in (starting, powershell, inside, ending, keeping, agents, rebooting, t
     try: part()
     except Exception as e: import traceback; traceback.print_exc(); check(part.__name__ + ' went through', False, repr(e))
 for s in ls(): afk('rm', s['id'])
-check('nothing is left', not ls() and not [f for f in os.listdir(os.path.join(os.environ['AFK_DIR'], 'kept')) if f.endswith(('.json', '.screen'))] and not os.listdir(os.environ['AFK_DIR']) or set(f.split('.')[-1] for f in os.listdir(os.environ['AFK_DIR'])) <= {'lock', 'last', 'served', 'since', 'tickets', 'kept'}, os.listdir(os.environ['AFK_DIR']))
+check('nothing is left', not ls() and not [f for f in os.listdir(os.path.join(os.environ['AFK_DIR'], 'kept')) if f.endswith(('.json', '.screen'))] and not os.listdir(os.environ['AFK_DIR']) or set(f.split('.')[-1] for f in os.listdir(os.environ['AFK_DIR'])) <= {'lock', 'last', 'served', 'served-by', 'since', 'tickets', 'kept'}, os.listdir(os.environ['AFK_DIR']))
 os.environ['USERPROFILE'] = REAL; shutil.rmtree(T, ignore_errors=True)
 print(f'\n{good} checks passed' + (f', {len(bad)} FAILED:\n  ' + '\n  '.join(bad) if bad else ''))
 sys.exit(bool(bad))

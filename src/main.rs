@@ -4,6 +4,7 @@ mod client;
 mod facts;
 mod keeper;
 mod kept;
+mod keys;
 mod screen;
 mod serve;
 mod spec;
@@ -55,8 +56,12 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
   afk rename [name] <new name>             call it something else; what runs in it doesn't notice
   afk account                              the logins agents can run on, and how much of each is used
   afk account add [claude|codex] [name]    another one: signs in, and shares conversations and settings with the others
-                                          (--key: it runs on an API key, asked for, instead of a login)
+                                          (--key: it runs on an API key instead of a login; asked for, or piped in)
   afk account login|rm [claude|codex] <name>
+                                          sign it in again, or with --key give it another key; or remove it
+  afk account key-link [claude|codex] [name]
+                                          a link to put in a key by in a browser, once, within 15 minutes
+                                          (--again: also in place of the key it has)
   afk screen <name> [--history <lines>]    what it shows
   afk send <name> [text|-] [--enter] [--key ctrl-c]...
   afk helper [claude|codex] [name] [-C <folder>] [-m <model>] [--worktree] [--wait] -- <task>
@@ -226,7 +231,7 @@ fn run(a: &[String]) -> Res<()> {
             let which = w.pop().or_else(|| std::env::var("AFK_SESSION").ok()).ok_or("Which session? afk rename <name> <new name>")?;
             client::rename(&which, &to)
         }
-        "account" | "accounts" => { let h = accounts::How { json: o.flag(&["--json"]), wait: o.flag(&["--wait"]), key: o.flag(&["--key"]), far: o.flag(&["--far"]) };
+        "account" | "accounts" => { let h = accounts::How { json: o.flag(&["--json"]), wait: o.flag(&["--wait"]), key: o.flag(&["--key"]), far: o.flag(&["--far"]), again: o.flag(&["--again"]) };
             let wait = h.wait;
             accounts::command(o.done(3)?, h).inspect_err(|e| if wait { print!("\n{e}\n\nEnter closes this."); let _ = std::io::Write::flush(&mut std::io::stdout()); let _ = std::io::stdin().read_line(&mut String::new()); })
         }
@@ -375,6 +380,7 @@ fn ago(t: u64) -> String {
 
 /// What it's at, and for how long an agent has been at work or waiting.
 fn does(s: &Status) -> String {
+    if s.state == "running" && !s.trouble.is_empty() && !matches!(s.turn.as_str(), "busy" | "waiting") { return s.trouble.clone() }
     if s.state != "running" || s.turn.is_empty() { return s.state.clone() }
     if s.turn_at > 0 && s.turn != "idle" { format!("{} {}", s.turn, ago(s.turn_at / 1000)) } else { s.turn.clone() }
 }
@@ -441,7 +447,7 @@ fn ls(as_json: bool) -> Res<()> {
         let dash = |x: String| if x.is_empty() { "-".into() } else { x };
         let (model, full) = (dash(facts::model(&s.model)), dash(facts::context(&s)));
         let st = if s.state == "ended" { s.why } else { does(&s) };
-        let st = match s.to { Some(a) => format!("{st}, then to {a}"), None => st };
+        let st = match s.to { Some(a) if a == s.account.as_deref().unwrap_or("default") => format!("{st}, then restarts"), Some(a) => format!("{st}, then to {a}"), None => st };
         let kind = match s.account { Some(a) => format!("{} ({a})", s.kind), None if s.helper => format!("{} helper", s.kind), None => s.kind };
         rows.push([format!("{}{}", "  ".repeat(depth), s.name), kind, st, ago(s.since), model, full, mem, s.processes.to_string(), s.cwd.strip_prefix(&h).map(|r| format!("~{r}")).unwrap_or(s.cwd.clone())]);
     }

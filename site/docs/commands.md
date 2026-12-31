@@ -34,7 +34,8 @@
 | --- | --- |
 | `afk account [--json]` | Lists the accounts and how much of each is used. |
 | `afk account add [claude\|codex] [name]` | Adds one. `--key` uses an API key. `--json` starts the sign-in for another program ([how](scripts.md#sign-in-to-an-account)). |
-| `afk account login [claude\|codex] <name>` | Signs it in again. |
+| `afk account login [claude\|codex] <name>` | Signs it in again. With `--key`, gives it [another API key](accounts.md#use-an-api-key). |
+| `afk account key-link [claude\|codex] [name]` | A link to [add an API key](accounts.md#add-a-key-from-another-device) in a browser. `--again` also lets it change one. |
 | `afk account rm [claude\|codex] <name>` | Signs it out and removes it. |
 
 ## Scripts

@@ -19,13 +19,37 @@ You can do the same with <kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>a</kbd>, or in the br
 
 Your settings, skills, plugins and conversations are shared between accounts. Only the login, and what belongs to it, is separate. API keys in your shell's environment, such as `ANTHROPIC_API_KEY`, aren't passed on to an agent that runs on an account you've added.
 
-To use an API key instead of a login:
+## Use an API key
+
+An account can run on an API key instead of a login:
 
 ```sh
-afk account add work-key --key
+afk account add work --key
 ```
 
-afk asks for the key, tries it, and keeps it in the account's folder, readable only by you.
+afk asks for the key without showing it, checks with Anthropic or OpenAI that it works, and keeps it in the account's folder, readable only by you. If the key isn't accepted, nothing is changed. You can also paste it in the terminal's own box (<kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>a</kbd>, then **Add a Claude account**) or in the browser under **Accounts**, or pipe it in from a password manager:
+
+```sh
+op read "op://Private/Claude/key" | afk account add work --key
+```
+
+`afk account` shows the last four characters of each key and whether it works. If it's refused, or an agent is told there's no credit left, the account says so, and so does the agent in `afk ls`.
+
+To change the key:
+
+```sh
+afk account login work --key
+```
+
+The new key is checked before the old one goes. Claude Code uses it within a few minutes, without a restart. Codex reads its key when it starts, so its agents are restarted in the same conversation, once they're done with what they're doing.
+
+### Add a key from another device
+
+```sh
+afk account key-link claude work
+```
+
+This prints a link to a page on this machine where you can paste the key, for example from your phone. It works once, within 15 minutes, and only for adding that key: it doesn't sign the browser in, and can't show a key. It needs [`afk serve`](browser.md). With `--again`, the link can also change the key of an account you have.
 
 ## See what's used
 

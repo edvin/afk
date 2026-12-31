@@ -59,6 +59,7 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
 .use{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.5rem 1.2rem}.use div{font-size:.82rem;color:var(--soft)}.use span{float:right;font-variant-numeric:tabular-nums}.use i{display:block;height:5px;border-radius:9px;background:var(--hover);margin-top:.25rem;overflow:hidden}.use i::after{content:"";display:block;height:100%;width:var(--p);background:var(--good);border-radius:9px}.use .hi i::after{background:var(--warn)}.use .full i::after{background:var(--bad)}
 .on{display:grid;gap:.15rem}.on div{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem;min-height:2rem}.on .all{justify-content:flex-end}.on .all select{max-width:none}.on b{flex:1 1 8rem;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.on select{width:auto;padding:.2rem .4rem;font-size:.85rem}
 #si p{margin:0 0 .8rem}#si .pair{display:flex;gap:.5rem;align-items:center;margin-bottom:.9rem}#si .pair input{flex:1;min-width:0;width:auto}#si label{display:block;margin-bottom:.35rem}#si output{font:600 1.35rem/1.2 ui-monospace,monospace;letter-spacing:.06em;user-select:all}#si .term{margin-right:auto;border-color:transparent}#si .wait,.btn{color:var(--soft)}.btn{display:inline-block;border-radius:8px;padding:.34rem .75rem;text-decoration:none;background:var(--accent);color:var(--on);font-weight:600}.btn:hover{filter:brightness(1.08)}
+.secret{-webkit-text-security:disc;font-family:ui-monospace,monospace}#ky p{margin:0 0 .9rem}#ky .how{color:var(--soft)}#ky label{display:block;margin-bottom:.35rem}#ky .done{margin:.8rem 0 0}.card small.no{color:var(--bad)}
 #acnew{display:flex;gap:.5rem;margin-top:.9rem;flex-wrap:wrap}#acnew input{flex:1 1 10rem;width:auto}#acnew select{width:auto}
 .end{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}.err{color:var(--bad);margin:.5rem 0 0}
 @media (max-width:700px){.card header{flex-wrap:wrap}.card header div{flex:1 1 calc(100% - 3rem)}body{grid-template-columns:1fr}body.open nav{display:none}body:not(.open) main{display:none}#back{display:block}#bar{padding-left:.7rem}#info{display:none}#bar{flex-wrap:wrap}#bar h2{flex:1 1 9rem;overflow:hidden;text-overflow:ellipsis}#list button{padding:.7rem .5rem}}
@@ -99,6 +100,11 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
     <div class="asked"><label for="sicode">Then paste the code it gives you</label><div class="pair"><input id="sicode" name="code" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="main">Sign in</button></div></div></div>
   <p class="done"></p><p class="err" role="alert" hidden></p>
   <div class="end"><button type="button" class="plain term">Do it in a terminal</button><button type="button" class="again">Try again</button><button type="button" class="agent">New agent on it</button><button type="button" class="x">Cancel</button></div></form></dialog>
+<dialog id="ky"><form autocomplete="off"><h2></h2>
+  <p class="how"></p>
+  <label for="kykey">The key</label><input id="kykey" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="400">
+  <p class="done" role="status"></p><p class="err" role="alert" hidden></p>
+  <div class="end"><button type="button" class="agent">New agent on it</button><button type="button" class="x">Cancel</button><button class="main go">Test and save</button></div></form></dialog>
 <dialog id="wt"><h2>Worktrees</h2><p class="err" role="alert" hidden></p><ul></ul><div class="end"><button id="wtx" class="main">Done</button></div></dialog>
 <script src="/xterm.js"></script><script src="/unicode.js"></script><script src="/fit.js"></script><script src="/webgl.js"></script><script src="/app.js"></script>
 </body>

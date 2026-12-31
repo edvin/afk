@@ -3,7 +3,7 @@
 //! the machine's usual folder, so conversations, settings and skills are the same whichever account an agent is on.
 //! "default" is the usual folder itself.
 
-use crate::{agents, spec::*, sys};
+use crate::{agents, keys, spec::*, sys};
 use serde::Serialize;
 use serde_json::Value;
 use std::{fs, io::{IsTerminal, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, time::{Duration, Instant}};
@@ -21,6 +21,8 @@ pub struct Account {
     pub plan: String,
     pub usage: Vec<Window>,
     pub note: String,
+    /// It runs on an API key instead of a login: which, and how that's doing.
+    pub key: Option<keys::Key>,
 }
 
 /// How much of an allowance is used, and when it starts over.
@@ -29,14 +31,14 @@ pub struct Window { pub what: String, pub percent: u8, pub resets: u64 }
 
 fn base(kind: &str) -> PathBuf { home().join(format!(".{kind}-accounts")) }
 fn main_dir(kind: &str) -> PathBuf { home().join(format!(".{kind}")) }
-fn dir_of(kind: &str, name: &str) -> PathBuf { if name == "default" { main_dir(kind) } else { base(kind).join(name) } }
+pub fn dir_of(kind: &str, name: &str) -> PathBuf { if name == "default" { main_dir(kind) } else { base(kind).join(name) } }
 
 /// What stays an account's own: its login, and what's kept for whoever is signed in.
 fn own(kind: &str, f: &str) -> bool {
     match kind {
-        "claude" => f == ".credentials.json" || f == "api-key" || f == "backups" || [".claude.json", "policy-limits.json", "remote-settings.json", "stats-cache.json"].iter().any(|p| f.starts_with(p)),
+        "claude" => f == ".credentials.json" || f == "api-key" || f.starts_with("afk-key-") || f == "backups" || [".claude.json", "policy-limits.json", "remote-settings.json", "stats-cache.json"].iter().any(|p| f.starts_with(p)),
         // Its databases are found through CODEX_SQLITE_HOME.
-        _ => f.starts_with("auth.") || f.starts_with("app-server-") || f.contains(".sqlite") || f.contains("sqlite-") || ["cache", "models_cache.json", "tmp", ".tmp", "ipc", "version.json", "log", ".sandbox_migration", "installation_id", "shell_snapshots", "tui-thread-reference-capabilities"].contains(&f),
+        _ => f.starts_with("afk-key-") || f.starts_with("auth.") || f.starts_with("app-server-") || f.contains(".sqlite") || f.contains("sqlite-") || ["cache", "models_cache.json", "tmp", ".tmp", "ipc", "version.json", "log", ".sandbox_migration", "installation_id", "shell_snapshots", "tui-thread-reference-capabilities"].contains(&f),
     }
 }
 
@@ -88,7 +90,7 @@ pub fn unlink(id: &str) { let _ = fs::remove_file(way(id)); }
 /// are read when it starts.
 fn followed(name: &str) -> Option<PathBuf> {
     let d = dir_of("claude", name);
-    if !sys::LOGIN_IN_FOLDER || key_file(name).is_some() || !d.join(".credentials.json").is_file() { return None }
+    if !sys::LOGIN_IN_FOLDER || keys::file(name).is_some() || !d.join(".credentials.json").is_file() { return None }
     if name != "default" { return (!d.join("settings.json").symlink_metadata().is_ok_and(|m| !m.is_symlink())).then_some(d) }
     // The usual folder has its .claude.json beside it, and Claude Code looks inside when it's told where its folder is.
     let c = d.join(".claude.json");
@@ -144,23 +146,15 @@ pub fn move_one(id: &str, to: &str, force: bool) -> Res<String> {
     Ok(r["said"].as_str().unwrap_or("moved").to_string())
 }
 
-/// An account that runs on an API key instead of a login: for Claude Code a file in its folder, which it reads the key
-/// from through apiKeyHelper. Codex keeps a key where it keeps its login.
-fn key_file(name: &str) -> Option<PathBuf> { Some(dir_of("claude", name).join("api-key")).filter(|p| name != "default" && p.is_file()) }
-
 /// What Claude Code is started with to use the account's key.
 pub fn key_args(name: &str) -> Vec<String> {
-    key_file(name).map(|p| vec!["--settings".into(), serde_json::json!({ "apiKeyHelper": sys::key_helper(&p, name) }).to_string()]).unwrap_or_default()
+    keys::file(name).map(|p| vec!["--settings".into(), serde_json::json!({ "apiKeyHelper": sys::key_helper(&p, name) }).to_string()]).unwrap_or_default()
 }
 
 /// That key, for whoever starts Claude Code with it (`afk account-key`, on Windows).
 pub fn key_of(name: &str) -> Res<String> {
     valid_name(name)?;
-    key_file(name).and_then(|p| fs::read_to_string(p).ok()).ok_or(format!("{name} has no key"))
-}
-
-fn on_key(kind: &str, name: &str) -> bool {
-    if kind == "claude" { key_file(name).is_some() } else { let v = json(dir_of(kind, name).join("auth.json")); v["OPENAI_API_KEY"].is_string() && !v["tokens"].is_object() }
+    keys::file(name).and_then(|p| fs::read_to_string(p).ok()).ok_or(format!("{name} has no key"))
 }
 
 pub fn names(kind: &str) -> Vec<String> {
@@ -170,7 +164,7 @@ pub fn names(kind: &str) -> Vec<String> {
     v
 }
 
-fn agent(kind: &str, name: &str, path: &str) -> Res<Command> {
+pub fn agent(kind: &str, name: &str, path: &str) -> Res<Command> {
     let bin = agents::find(kind, path).ok_or(format!("{kind} isn't installed on this machine"))?;
     let mut c = sys::command(bin);
     c.env("PATH", path).envs(env(kind, name)?);
@@ -179,7 +173,7 @@ fn agent(kind: &str, name: &str, path: &str) -> Res<Command> {
 }
 
 /// What a command says, if it says it in time; never its errors.
-fn said(mut c: Command, input: &str, secs: u64) -> Option<(bool, String)> {
+pub fn said(mut c: Command, input: &str, secs: u64) -> Option<(bool, String)> {
     let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let _ = ch.stdin.take()?.write_all(input.as_bytes());
     let mut o = ch.stdout.take()?;
@@ -220,19 +214,24 @@ pub fn ready(s: &Spec, name: &str) -> Res<()> {
 
 /// Asked with the account's own token, over curl's standard input, so it's in no command line. Never refreshed here:
 /// that's the agent's.
-fn fetch(url: &str, headers: &[String]) -> Option<Value> {
+fn fetch(url: &str, headers: &[String]) -> Option<Value> { asked(url, headers).map(|x| x.1) }
+
+/// With the number it's answered with; what comes with it is null when it's no JSON.
+pub fn asked(url: &str, headers: &[String]) -> Option<(u16, Value)> {
     let mut c = Command::new("curl");
     c.args(["-s", "-m", "8", "-K", "-"]);
     let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let input = format!("url = \"{}\"\n{}", q(url), headers.iter().map(|h| format!("header = \"{}\"\n", q(h))).collect::<String>());
-    serde_json::from_str(&said(c, &input, 10)?.1).ok()
+    let input = format!("url = \"{}\"\nwrite-out = \"\\n%{{http_code}}\"\n{}", q(url), headers.iter().map(|h| format!("header = \"{}\"\n", q(h))).collect::<String>());
+    let s = said(c, &input, 10)?.1;
+    let (body, code) = s.trim_end().rsplit_once('\n').unwrap_or(("", s.trim_end()));
+    Some((code.parse().ok()?, serde_json::from_str(body).unwrap_or(Value::Null)))
 }
 
-fn json(p: PathBuf) -> Value { fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
+pub fn json_of(p: PathBuf) -> Value { fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
 
 /// A Claude login: a file, or on a Mac in the Keychain, under a name with a mark of the account's folder.
 fn claude_login(name: &str) -> Value {
-    let v = json(dir_of("claude", name).join(".credentials.json"));
+    let v = json_of(dir_of("claude", name).join(".credentials.json"));
     if !v.is_null() || !cfg!(target_os = "macos") { return v["claudeAiOauth"].clone() }
     let mut item = "Claude Code-credentials".to_string();
     if name != "default" {
@@ -247,7 +246,7 @@ fn claude_login(name: &str) -> Value {
 }
 
 /// Seconds since 1970 of a time like 2026-12-29T22:10:00+00:00 or …Z, in UTC.
-fn when(s: &str) -> Option<u64> {
+pub fn when(s: &str) -> Option<u64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
@@ -269,7 +268,7 @@ pub fn info(kind: &str, name: &str, path: &str) -> Account {
         }
     }
     if !a.signed_in { return a }
-    if on_key(kind, name) { (a.email, a.plan, a.note) = (String::new(), "API key".into(), "paid by use".into()); return a }
+    if let Some((k, note)) = keys::info(kind, name) { (a.email, a.plan, a.note, a.key) = (String::new(), "API key".into(), note, Some(k)); return a }
     let pc = |v: &Value| v.as_f64().map(|p| p.round().clamp(0.0, 100.0) as u8);
     if kind == "claude" {
         let l = claude_login(name);
@@ -280,7 +279,7 @@ pub fn info(kind: &str, name: &str, path: &str) -> Account {
             if let Some(p) = pc(&u[k]["utilization"]) { a.usage.push(Window { what: what.into(), percent: p, resets: u[k]["resets_at"].as_str().and_then(when).unwrap_or(0) }) }
         }
     } else {
-        let v = json(dir_of(kind, name).join("auth.json"));
+        let v = json_of(dir_of(kind, name).join("auth.json"));
         let t = &v["tokens"];
         let who: Value = t["id_token"].as_str().and_then(|x| x.split('.').nth(1)).and_then(unbase64).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         a.email = who["email"].as_str().unwrap_or("").into();
@@ -317,26 +316,26 @@ pub fn full(l: Vec<Account>) -> Vec<Account> {
     hs.into_iter().filter_map(|h| h.join().ok()).collect()
 }
 
-fn name_ok(name: &str) -> Res<()> {
+pub fn name_ok(name: &str) -> Res<()> {
     if name.is_empty() || name.len() > 40 || name.starts_with('-') || name == "default" || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') { return Err("An account's name has lowercase letters, digits and -.".into()) }
     Ok(())
 }
 
 /// A name for an account that wasn't given one.
-fn a_name(kind: &str) -> String { let n = names(kind); (2..).map(|i| format!("account-{i}")).find(|x| !n.contains(x) && dir_of(kind, x).symlink_metadata().is_err()).unwrap() }
+pub fn a_name(kind: &str) -> String { let n = names(kind); (2..).map(|i| format!("account-{i}")).find(|x| !n.contains(x) && dir_of(kind, x).symlink_metadata().is_err()).unwrap() }
 
 /// A session that signs an account in, a new one (named here when it isn't: "") or one that's here; it's gone when
 /// that's done. `far`: whoever signs in isn't at this machine, so its own browser is of no use.
-pub fn sign_in(kind: &str, name: &str, key: bool, far: bool) -> Res<Spec> {
+pub fn sign_in(kind: &str, name: &str, far: bool) -> Res<Spec> {
     if !KINDS.contains(&kind) { return Err("Claude's or Codex's?".into()) }
     let given = if name.is_empty() { a_name(kind) } else { name.to_string() };
     let name = given.as_str();
     let new = !names(kind).iter().any(|n| n == name);
+    if keys::on(kind, name) { return Err(format!("{name} runs on an API key: `afk account login --key {kind} {name}` gives it another one.")) }
     if new { name_ok(name)? }
     let me = sys::me().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "afk".into());
     let called = free_name(&format!("sign-in-{}", name.chars().take(28).collect::<String>()), "-", 1)?;
     let mut args = vec![me, "account".into(), if new { "add" } else { "login" }.into(), kind.into(), name.into(), "--wait".into()];
-    if key { args.push("--key".into()) }
     if far { args.push("--far".into()) }
     crate::client::new(crate::client::New { name: Some(called), kind: "command".into(), cwd: Some("~".into()), autoremove: true, args, ..Default::default() })
 }
@@ -453,47 +452,9 @@ pub fn give_code(id: &str, code: &str) -> Res<SignIn> {
     signing_in_soon(id, "checking", 1)
 }
 
-/// A line typed without showing it.
-fn secret(ask: &str) -> Res<String> {
-    print!("{ask}");
-    let _ = std::io::stdout().flush();
-    let mut s = String::new();
-    let r = sys::unseen(|| std::io::stdin().read_line(&mut s));
-    println!();
-    r.map_err(|e| e.to_string())?;
-    let s = s.trim().to_string();
-    if s.len() < 20 || !s.bytes().all(|c| c.is_ascii_graphic()) { return Err("That isn't an API key.".into()) }
-    Ok(s)
-}
-
-/// A key instead of a login, tried first. It's kept in the account's folder, for this user only.
-fn take_key(kind: &str, name: &str) -> Res<()> {
-    let k = secret(&format!("The API key for the {} account {name} (it isn't shown): ", title(kind)))?;
-    let r = if kind == "claude" { fetch("https://api.anthropic.com/v1/models", &[format!("x-api-key: {k}"), "anthropic-version: 2023-06-01".into()]) } else { fetch("https://api.openai.com/v1/models", &[format!("Authorization: Bearer {k}")]) };
-    match r {
-        None => println!("It couldn't be tried now; it's kept as it is."),
-        Some(v) => if !v["error"].is_null() { return Err(format!("{} doesn't take that key.", if kind == "claude" { "Anthropic" } else { "OpenAI" })) },
-    }
-    if kind == "claude" {
-        let p = dir_of(kind, name).join("api-key");
-        return sys::private(fs::OpenOptions::new().create(true).truncate(true).write(true)).open(&p).and_then(|mut f| f.write_all(k.as_bytes())).map_err(|e| format!("{}: {e}", p.display()));
-    }
-    let mut c = agent(kind, name, &environment()["PATH"])?;
-    c.args(["login", "--with-api-key"]);
-    said(c, &k, 20).filter(|r| r.0).map(|_| ()).ok_or("Codex didn't take that key.".into())
-}
-
-fn login(kind: &str, name: &str, key: bool, far: bool) -> Res<(Account, String)> {
+fn login(kind: &str, name: &str, far: bool) -> Res<(Account, String)> {
     if !std::io::stdin().is_terminal() { return Err("Signing in needs a terminal.".into()) }
     let path = environment()["PATH"].clone();
-    if key || on_key(kind, name) {
-        if name == "default" { return Err("The machine's own login stays a login; add an account for the key: afk account add --key <name>".into()) }
-        take_key(kind, name)?;
-        let a = info(kind, name, &path);
-        if !a.signed_in { return Err(format!("{name} isn't signed in.")) }
-        println!("\n{name} runs on that key.");
-        return Ok((a, String::new()));
-    }
     let mut c = agent(kind, name, &path)?;
     if kind == "claude" { c.args(["auth", "login"]); } else {
         c.arg("login");
@@ -516,10 +477,10 @@ pub fn title(kind: &str) -> &'static str { if kind == "claude" { "Claude" } else
 
 /// How it's asked for: as data, on a key, from elsewhere, and by a sign-in's own session.
 #[derive(Default)]
-pub struct How { pub json: bool, pub key: bool, pub far: bool, pub wait: bool }
+pub struct How { pub json: bool, pub key: bool, pub far: bool, pub wait: bool, pub again: bool }
 
 pub fn command(mut w: Vec<String>, h: How) -> Res<()> {
-    let How { json: as_json, key, far, wait } = h;
+    let How { json: as_json, key, far, wait, again } = h;
     let what = if w.is_empty() { "ls".into() } else { w.remove(0) };
     if ["sign-in", "code", "cancel"].contains(&what.as_str()) {
         let id = w.pop().filter(|_| w.is_empty()).ok_or(format!("afk account {what} <id>"))?;
@@ -527,16 +488,21 @@ pub fn command(mut w: Vec<String>, h: How) -> Res<()> {
         println!("{}", serde_json::to_string_pretty(&i).unwrap());
         return Ok(());
     }
-    let kind = if w.first().is_some_and(|k| KINDS.contains(&k.as_str())) && (w.len() > 1 || what == "ls" || what == "add") { w.remove(0) } else { String::new() };
+    let kind = if w.first().is_some_and(|k| KINDS.contains(&k.as_str())) && (w.len() > 1 || what == "ls" || what == "add" || what == "key-link") { w.remove(0) } else { String::new() };
     if what == "ls" {
         let l = full(list(&if kind.is_empty() { KINDS.to_vec() } else { vec![kind.as_str()] }));
         if as_json { println!("{}", serde_json::to_string_pretty(&l).unwrap()); return Ok(()) }
         let mut rows = vec![["ACCOUNT", "OF", "SIGNED IN AS", "PLAN", "USED"].map(String::from)];
         for a in l {
             let used = if a.usage.is_empty() { a.note.clone() } else { a.usage.iter().map(|u| format!("{} {}%{}", u.what, u.percent, left(u))).collect::<Vec<_>>().join(" · ") };
-            rows.push([a.name, title(&a.kind).into(), if !a.signed_in { "not signed in".into() } else if a.email.is_empty() { "yes".into() } else { a.email }, a.plan, used]);
+            rows.push([a.name, title(&a.kind).into(), if !a.signed_in { "not signed in".into() } else if let Some(k) = &a.key { format!("key …{}", k.ends) } else if a.email.is_empty() { "yes".into() } else { a.email }, a.plan, used]);
         }
         crate::table(&rows);
+        return Ok(());
+    }
+    if what == "key-link" {
+        let name = w.pop().filter(|_| w.is_empty()).unwrap_or_default();
+        println!("{}", keys::ticket(if kind.is_empty() { "claude" } else { &kind }, &name, again)?);
         return Ok(());
     }
     if what == "add" && w.is_empty() { w.push(a_name(if kind.is_empty() { "claude" } else { &kind })) }
@@ -546,12 +512,20 @@ pub fn command(mut w: Vec<String>, h: How) -> Res<()> {
         if has.len() > 1 { return Err(format!("Claude's or Codex's? afk account {what} claude {name}, or codex")) }
         has.first().unwrap_or(&&"claude").to_string()
     } else { kind };
+    if matches!(what.as_str(), "add" | "login") && (key || (what == "login" && keys::on(&kind, &name))) {
+        // Whoever signs in from elsewhere, without a key, has a login in mind.
+        if !key && as_json { return Err(format!("{name} runs on an API key: give the new one with --key, on standard input.")) }
+        if what == "login" && name != "default" { agents::account_dir(&kind, &name)?; }
+        if what == "add" && dir_of(&kind, &name).symlink_metadata().is_ok() { return Err(format!("There's a {} account {name} already. `afk account login --key {kind} {name}` gives it another key.", title(&kind))) }
+        let r = keys::put(&kind, &name, &keys::typed(&kind, &name)?, what == "login")?;
+        if as_json { println!("{}", serde_json::to_string_pretty(&r).unwrap()) } else { println!("{name} runs on the key …{}. {}", r.ends, r.said) }
+        return Ok(());
+    }
     // Not in this terminal: started, and what to do for it said as data.
     if as_json && matches!(what.as_str(), "add" | "login") {
-        if key { return Err("A key is typed in a terminal; leave out --json.".into()) }
         if what == "login" && name != "default" { agents::account_dir(&kind, &name)?; }
         if what == "add" && dir_of(&kind, &name).symlink_metadata().is_ok() { return Err(format!("There's a {} account {name} already.", title(&kind))) }
-        println!("{}", serde_json::to_string_pretty(&signing_in_soon(&sign_in(&kind, &name, false, far)?.id, "", 15)?).unwrap());
+        println!("{}", serde_json::to_string_pretty(&signing_in_soon(&sign_in(&kind, &name, far)?.id, "", 15)?).unwrap());
         return Ok(());
     }
     // For whoever asked for it: this session is gone in a moment.
@@ -562,11 +536,11 @@ pub fn command(mut w: Vec<String>, h: How) -> Res<()> {
             let d = dir_of(&kind, &name);
             if d.symlink_metadata().is_ok() { return Err(format!("There's a {} account {name} already. `afk account login {kind} {name}` signs it in again.", title(&kind))) }
             link(&kind, &name)?;
-            login(&kind, &name, key, far).map(tell).inspect_err(|_| { let _ = drop_dir(&kind, &name); })
+            login(&kind, &name, far).map(tell).inspect_err(|_| { let _ = drop_dir(&kind, &name); })
         }
-        "login" => { if name != "default" { agents::account_dir(&kind, &name)?; } login(&kind, &name, key, far).map(tell) }
+        "login" => { if name != "default" { agents::account_dir(&kind, &name)?; } login(&kind, &name, far).map(tell) }
         "rm" => { remove(&kind, &name)?; println!("{name} is signed out and removed. Conversations had on it are still here."); Ok(()) }
-        _ => Err("afk account · afk account add, login or rm [claude|codex] <name>".into()),
+        _ => Err("afk account · afk account add, login, key-link or rm [claude|codex] <name>".into()),
     }
 }
 
@@ -593,7 +567,7 @@ fn holds(kind: &str, name: &str) -> Res<()> {
 }
 
 /// The folder with its links, not what they lead to.
-fn drop_dir(kind: &str, name: &str) -> Res<()> { holds(kind, name)?; let d = dir_of(kind, name); fs::remove_dir_all(&d).map_err(|e| format!("{}: {e}", d.display())) }
+pub fn drop_dir(kind: &str, name: &str) -> Res<()> { holds(kind, name)?; let d = dir_of(kind, name); fs::remove_dir_all(&d).map_err(|e| format!("{}: {e}", d.display())) }
 
 /// Until it starts over, when that matters.
 pub fn left(u: &Window) -> String {

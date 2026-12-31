@@ -83,6 +83,9 @@ pub struct Status {
     pub effort: String,
     pub context: u64,
     pub window: u64,
+    /// What its last answer was instead, when it runs on an API key: "no credit" or "key refused"; and when.
+    pub trouble: String,
+    pub trouble_at: u64,
     /// The folders its processes are in.
     pub cwds: Vec<String>,
     pub cols: u16,

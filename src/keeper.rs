@@ -5,7 +5,7 @@
 //! a type byte, a length (4 bytes, big-endian) and the content. To the keeper: `i` typed input, `r` new size
 //! ("cols rows"). From it: `o` output, `s` status (JSON), `x` the session was removed.
 
-use crate::{accounts, agents, facts, kept, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
+use crate::{accounts, agents, facts, kept, keys, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -545,7 +545,10 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             g.st.memory = g.group.memory();
             g.st.runs = g.master.as_ref().and_then(|m| m.front(pid, &g.group)).unwrap_or_default();
             g.st.clients = g.clients.len();
-            Ok(serde_json::to_value(&g.st).unwrap())
+            let mut v = serde_json::to_value(&g.st).unwrap();
+            // On a login it says so itself, and what was said to the key before this one is no matter.
+            if !g.st.trouble.is_empty() && keys::since(&g.spec.kind, g.spec.account.as_deref().unwrap_or("default")).is_none_or(|t| t > g.st.trouble_at) { v["trouble"] = json!("") }
+            Ok(v)
         }
         "text" => {
             let mut g = lock(k);
@@ -619,8 +622,10 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             let to = q["account"].as_str().ok_or("to which account?")?.to_string();
             let s = lock(k).spec.clone();
             if !agents::can_resume(&s.kind) { return Err("Only Claude Code and Codex have accounts here.".into()) }
-            let said = |t: String| Ok(json!({ "ok": true, "said": t }));
-            if s.account.as_deref().unwrap_or("default") == to {
+            // Or on the one it's on, started again there: it has another key.
+            let again = q["again"] == true && s.account.as_deref().unwrap_or("default") == to;
+            let said = |t: String| Ok(json!({ "ok": true, "again": again, "said": t }));
+            if !again && s.account.as_deref().unwrap_or("default") == to {
                 let mut g = lock(k);
                 let was = g.st.to.take();
                 g.tell();
@@ -629,7 +634,7 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             accounts::ready(&s, &to)?;
             {
                 let mut g = lock(k);
-                if g.st.pid.is_some() && accounts::switch(&g.spec, &to)? {
+                if !again && g.st.pid.is_some() && accounts::switch(&g.spec, &to)? {
                     let a = Some(to.clone()).filter(|a| a != "default");
                     g.st.account = a.clone();
                     g.st.to = None;
@@ -648,11 +653,11 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
                     g.tell();
                     drop(g);
                     if new { move_later(k) }
-                    return Ok(json!({ "ok": true, "later": true, "said": format!("moves to {to} when it's done: {why}") }))
+                    return Ok(json!({ "ok": true, "later": true, "again": again, "said": if again { format!("restarts with it when it's done: {why}") } else { format!("moves to {to} when it's done: {why}") } }))
                 }
             }
             answer(k, &json!({ "op": "restart", "account": to, "force": true }))?;
-            said(format!("carries on on {to}"))
+            said(if again { "carries on with it".into() } else { format!("carries on on {to}") })
         }
         // Quit and carried on in the same conversation: with a new version, or on another account.
         "restart" => {

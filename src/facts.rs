@@ -1,7 +1,7 @@
 //! What an agent's own files say of how it runs: its model, how much is in its context, what it has used. They're the
 //! agent's, and change with its versions: what isn't found is left out, never guessed.
 
-use crate::spec::Status;
+use crate::{accounts, keys, spec::Status};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashMap, fs::File, io::{BufRead, BufReader, Read, Seek, SeekFrom}, path::{Path, PathBuf}};
@@ -32,7 +32,7 @@ impl Reader {
     }
 }
 
-pub fn none(st: &mut Status) { (st.model, st.effort, st.context, st.window) = Default::default() }
+pub fn none(st: &mut Status) { (st.model, st.effort, st.context, st.window, st.trouble, st.trouble_at) = Default::default() }
 
 /// A line that may say something of this; most don't, and are long.
 fn parsed(kind: &str, l: &[u8]) -> Option<Value> {
@@ -49,8 +49,10 @@ fn take(d: &Value, st: &mut Status) {
         ("claude", "assistant") if d["isSidechain"] != true => {
             let (m, u) = (&d["message"], &d["message"]["usage"]);
             // What Claude Code writes itself (an error, say) is by no model.
+            if d["isApiErrorMessage"] == true { trouble(st, match d["error"].as_str().unwrap_or("") { "billing_error" => keys::CREDIT, "authentication_failed" => keys::REFUSED, _ => "" }, &d["timestamp"]) }
             let Some(model) = m["model"].as_str().filter(|m| !m.starts_with('<')) else { return };
             st.model = model.into();
+            trouble(st, "", &Value::Null);
             st.effort = d["effort"].as_str().unwrap_or("").into();
             st.context = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| n(&u[k])).sum();
         }
@@ -60,11 +62,17 @@ fn take(d: &Value, st: &mut Status) {
             st.context = n(&p["info"]["last_token_usage"]["total_tokens"]);
             st.window = n(&p["info"]["model_context_window"]);
         }
+        ("codex", "event_msg") if p["type"] == "task_complete" => {
+            let e = &p["error"]["codex_error_info"];
+            trouble(st, if e == "usage_limit_exceeded" { keys::CREDIT } else if e.as_object().is_some_and(|o| o.values().any(|v| v["http_status_code"] == 401)) { keys::REFUSED } else { "" }, &d["timestamp"])
+        }
         // How much is left is known with its next answer.
         ("codex", "compacted") => st.context = 0,
         _ => {}
     }
 }
+
+fn trouble(st: &mut Status, what: &str, at: &Value) { (st.trouble, st.trouble_at) = (what.into(), at.as_str().and_then(accounts::when).unwrap_or(0)) }
 
 /// The whole conversation, added up.
 #[derive(Default, Serialize, Debug, PartialEq)]
@@ -162,6 +170,12 @@ mod tests {
         f.write_all(b"{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"compactMetadata\":{\"postTokens\":300}}\n{\"type\":\"system\",\"subtype\":\"turn_duration\",\"durationMs\":5000}\nnot json \"usage\"\n{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":0}}}\n").unwrap();
         r.read(Some(&p), &mut s);
         assert_eq!((s.context, s.model.as_str()), (300, "claude-opus-5-6"));
+        // As Claude Code 2.1.358 puts it.
+        for (e, is) in [("billing_error", "no credit"), ("authentication_failed", "key refused"), ("overloaded", "")] {
+            f.write_all(format!("{{\"type\":\"assistant\",\"timestamp\":\"2026-12-31T12:02:10.523Z\",\"error\":\"{e}\",\"isApiErrorMessage\":true,\"message\":{{\"model\":\"<synthetic>\",\"usage\":{{\"input_tokens\":0}}}}}}\n").as_bytes()).unwrap();
+            r.read(Some(&p), &mut s);
+            assert_eq!((s.trouble.as_str(), s.trouble_at), (is, 1798718530));
+        }
         assert_eq!(totals("claude", &p).unwrap(), Totals { turns: 1, worked: 5000, compacted: 1, input: 300, cached: 3009, output: 30 });
         // Another conversation begins with nothing.
         std::fs::write(&p, "{}\n").unwrap();
@@ -177,6 +191,12 @@ mod tests {
         let (mut r, mut s) = (Reader::default(), Status { kind: "codex".into(), ..Default::default() });
         r.read(Some(&p), &mut s);
         assert_eq!((s.model.as_str(), s.effort.as_str(), context(&s).as_str()), ("gpt-6.3-astra", "medium", "25%"));
+        // As Codex 0.178 puts it.
+        for (e, is) in [("\"usage_limit_exceeded\"", "no credit"), ("{\"http_connection_failed\":{\"http_status_code\":401}}", "key refused"), ("null", "")] {
+            let mut d = Status { kind: "codex".into(), ..Default::default() };
+            take(&serde_json::from_str(&format!("{{\"type\":\"event_msg\",\"timestamp\":\"2026-12-31T12:02:10Z\",\"payload\":{{\"type\":\"task_complete\",\"error\":{{\"codex_error_info\":{e}}}}}}}")).unwrap(), &mut d);
+            assert_eq!(d.trouble, is);
+        }
         assert_eq!(totals("codex", &p).unwrap(), Totals { turns: 1, worked: 1500, compacted: 0, input: 100, cached: 400, output: 20 });
         let _ = std::fs::remove_file(p);
     }

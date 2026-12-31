@@ -2,7 +2,7 @@
 //! and the keeper. Whatever says or does anything needs the machine's key (~/.config/afk/key). The page keeps it in its own
 //! storage and sends it along; it's no cookie, which a browser would give to every other port of this address too.
 
-use crate::{client::{self, New}, keeper::{frame, read_frame}, spec::*, sys, wire::{self, Tls, Wire}};
+use crate::{client::{self, New}, keeper::{frame, read_frame}, keys, spec::*, sys, wire::{self, Tls, Wire}};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap, fs, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs},
@@ -30,12 +30,23 @@ fn tickets() -> Res<std::path::PathBuf> {
 
 /// A link that signs one browser in, once, within a minute: the address of the running server with a ticket on it.
 pub fn ticket() -> Res<String> {
-    let at = served().ok_or("The sessions here aren't served to browsers (`afk serve`).")?;
-    let a = at.split_once("://").map_or(at.as_str(), |(_, a)| a);
-    if !a.to_socket_addrs().is_ok_and(|mut l| l.any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok())) { return Err("The web server isn't running (`afk serve`).".into()) }
+    let at = running(false)?;
     let t = random_hex(24);
     sys::private(fs::OpenOptions::new().create_new(true).write(true)).open(tickets()?.join(&t)).and_then(|mut f| f.write_all(now().to_string().as_bytes())).map_err(|e| e.to_string())?;
     Ok(format!("{at}/#ticket={t}"))
+}
+
+fn by() -> Res<std::path::PathBuf> { Ok(run_dir()?.join("served-by")) }
+
+/// The address of the running server. `keys`: one that has the page to put in a key.
+pub fn running(keys: bool) -> Res<String> {
+    let at = served().ok_or("The sessions here aren't served to browsers (`afk serve`).")?;
+    let a = at.split_once("://").map_or(at.as_str(), |(_, a)| a);
+    if !a.to_socket_addrs().is_ok_and(|mut l| l.any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok())) { return Err("The web server isn't running (`afk serve`).".into()) }
+    // One from before there was such a page left no word of itself.
+    if keys && fs::read_to_string(by()?).is_ok_and(|b| b.trim() == at) { return Ok(at) }
+    if keys { return Err("The web server here is an older afk's: start it again (`afk serve`).".into()) }
+    Ok(at)
 }
 
 /// Where the sessions are served, or were last.
@@ -64,6 +75,7 @@ pub fn main(addr: &str) -> Res<()> {
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let at = wire::url(&format!("{}:{port}", addr.rsplit_once(':').map_or(addr, |(h, _)| h)));
     fs::write(run_dir()?.join("served"), &at).map_err(|e| e.to_string())?;
+    fs::write(by()?, &at).map_err(|e| e.to_string())?;
     println!("afk is at {at} (`afk key` gives the link that signs a browser in)");
     sys::many_files();
     let door = Door::default();
@@ -136,9 +148,12 @@ fn host_ok(h: &str) -> bool {
     n == "localhost" || n.parse::<IpAddr>().is_ok() || config().is_ok_and(|c| c.hosts.iter().any(|(k, v)| k == n || v.rsplit('@').next() == Some(n)))
 }
 
+/// On the page to put in a key, which gives it to other machines too. It has nothing else in it, and no key of a machine's.
+const OTHERS: &str = "X-Afk-Page: key\r\n";
+
 fn reply(r: &mut BufReader<Wire>, code: &str, kind: &str, extra: &str, body: &[u8]) -> io::Result<()> {
     let s = r.get_mut();
-    s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:\r\n{extra}\r\n", body.len()).as_bytes())?;
+    s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {}; img-src 'self' data:\r\n{extra}\r\n", body.len(), if extra.contains(OTHERS) { "'self' https: http://127.0.0.1:*" } else { "'self' ws: wss:" }).as_bytes())?;
     s.write_all(body)?;
     s.flush()
 }
@@ -157,6 +172,8 @@ fn handle(s: TcpStream, tls: Option<&Tls>, key: &str, waiting: Waiting) -> io::R
         let page: Option<(&str, &str, &[u8])> = match q.path.as_str() {
             "/" => Some((html, "Cache-Control: no-store\r\nSet-Cookie: afk=; Path=/; Max-Age=0\r\n", include_bytes!("../web/index.html"))),
             "/app.js" => Some((js, "Cache-Control: no-store\r\n", include_bytes!("../web/app.js"))),
+            "/key" => Some((html, "Cache-Control: no-store\r\nX-Afk-Page: key\r\n", include_bytes!("../web/key.html"))),
+            "/key.js" => Some((js, "Cache-Control: no-store\r\n", include_bytes!("../web/key.js"))),
             "/xterm.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/xterm.js"))),
             "/xterm.css" => Some(("text/css", "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/xterm.css"))),
             "/unicode.js" => Some((js, "Cache-Control: max-age=86400\r\n", include_bytes!("../web/vendor/addon-unicode11.js"))),
@@ -165,6 +182,12 @@ fn handle(s: TcpStream, tls: Option<&Tls>, key: &str, waiting: Waiting) -> io::R
             _ => None,
         };
         if let Some((kind, extra, body)) = page.filter(|_| q.method == "GET") { reply(&mut r, "200 OK", kind, extra, body)?; continue }
+        // Asked by that page, also by another machine's: what it may do is all in the link it was opened by.
+        if q.method == "POST" && (q.path == "/api/key-for" || q.path == "/api/key-put") {
+            let b = serde_json::from_slice::<Value>(&q.body).unwrap_or_default();
+            let (code, a) = match keys::by_ticket(&b, q.path == "/api/key-put") { Some(Ok(v)) => ("200 OK", v), Some(Err(e)) => ("400 Bad Request", json!({ "error": e })), None => ("403 Forbidden", json!({ "error": "This link has been used, or is more than 15 minutes old." })) };
+            return reply(&mut r, code, "application/json", "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n", a.to_string().as_bytes())
+        }
         let origin = q.h("origin");
         if !(origin.is_empty() || origin == format!("{}://{}", if tls.is_some() { "https" } else { "http" }, q.h("host"))) { return reply(&mut r, "403 Forbidden", "text/plain", "", b"Not from this page.\n") }
         if q.path == "/api/redeem" && q.method == "POST" {
@@ -237,11 +260,11 @@ fn act(path: &str, b: &Value) -> Res<Value> {
             Some(id) if b["cancel"] == true => crate::accounts::call_off(&id).map(|i| json!(i)),
             Some(id) => match s("code") { Some(c) => crate::accounts::give_code(&id, &c), None => crate::accounts::signing_in(&id) }.map(|i| json!(i)),
             None => {
-                let n = crate::accounts::sign_in(&s("kind").unwrap_or_default(), &s("account").unwrap_or_default(), b["key"] == true, b["far"] == true)?;
-                if b["key"] == true { return Ok(json!({ "id": n.id })) }
+                let n = crate::accounts::sign_in(&s("kind").unwrap_or_default(), &s("account").unwrap_or_default(), b["far"] == true)?;
                 crate::accounts::signing_in_soon(&n.id, "", 15).map(|i| json!(i))
             }
         },
+        "/api/key" => keys::put(&s("kind").unwrap_or_default(), &s("account").unwrap_or_default(), &s("key").unwrap_or_default(), b["again"] == true).map(|p| json!(p)),
         "/api/account-rm" => crate::accounts::remove(&s("kind").unwrap_or_default(), &s("account").ok_or("which account?")?).map(|_| json!({ "ok": true })),
         "/api/wt-rm" => crate::worktrees::remove(&s("path").ok_or("which?")?, &crate::places()).map(|p| json!({ "removed": p })),
         _ => Err("unknown request".into()),

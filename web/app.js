@@ -38,6 +38,9 @@ const context = (s) => (full(s) != null ? full(s) + "%" : s.context ? count(s.co
 // claude-opus-5-6 as opus 5.6; others by the name they have.
 const model = (m) => (m?.startsWith("claude-") ? m.slice(7).replace(/-\d{8}$/, "").replace(/((?:-\d+)+)$/, (v) => " " + v.slice(1).replaceAll("-", ".")) : m || "");
 const since = (ms) => { const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? "" : m < 60 ? " " + m + " min" : " " + Math.floor(m / 60) + " h"; };
+// What an agent is at; or, when its last answer was that its key is no good, that.
+const at = (s) => ({ busy: "working", waiting: "needs you" }[s.turn] || (s.state === "running" && s.trouble) || "");
+const day = (t) => { const d = Math.floor((Date.now() / 1000 - t) / 86400); return d < 1 ? "today" : d < 2 ? "yesterday" : d < 60 ? d + " days ago" : new Date(t * 1000).toLocaleDateString(); };
 const kinds = { claude: "Claude Code", codex: "Codex", kimi: "Kimi", shell: "Shell", command: "Command" };
 const say = (t) => { $("#say").hidden = !t; $("#say").textContent = t || ""; };
 
@@ -65,10 +68,10 @@ function list() {
     if (d) { b.style.marginLeft = d + "rem"; b.style.width = `calc(100% - ${d}rem)`; b.title = "Started by " + (info.sessions.find((p) => p.id === s.parent)?.name ?? ""); }
     b.setAttribute("aria-current", String(s.id === open));
     const crash = s.state === "ended" && s.code !== 0;
-    const over = s.state === "ended" || s.state === "lost", does = over ? "ended" : s.state === "running" ? ({ busy: "working", waiting: "needs you" }[s.turn] || "") + (s.turn === "busy" && s.turn_at ? since(s.turn_at) : "") : s.state;
+    const over = s.state === "ended" || s.state === "lost", does = over ? "ended" : s.state === "running" ? at(s) + (s.turn === "busy" && s.turn_at ? since(s.turn_at) : "") : s.state;
     b.classList.toggle("off", over);
     const what = whatIs(s);
-    b.append(mark(what), el("b", s.name), el("span", does || (s.memory ? gb(s.memory) : ""), "st " + (crash ? "crash" : s.state === "running" ? s.turn : s.state)), el("small", over ? s.why : [model(s.model) || kinds[what] || what, context(s), s.account, short(s.cwds?.[0] || s.cwd)].filter(Boolean).join(" · ")));
+    b.append(mark(what), el("b", s.name), el("span", does || (s.memory ? gb(s.memory) : ""), "st " + (crash || (!over && s.trouble && at(s) === s.trouble) ? "crash" : s.state === "running" ? s.turn : s.state)), el("small", over ? s.why : [model(s.model) || kinds[what] || what, context(s), s.account, short(s.cwds?.[0] || s.cwd)].filter(Boolean).join(" · ")));
     b.onclick = () => show(s.id);
     return b;
   }));
@@ -225,10 +228,10 @@ for (const op of ["resume", "shell"]) $("#" + op).onclick = () => { api(op, { na
 let accts = [];
 const left = (t) => { const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)); return m < 60 ? m + " min" : m < 2880 ? Math.floor(m / 60) + " h" : Math.round(m / 1440) + " d"; };
 const acErr = (t) => { const e = $("#ac .err"); e.hidden = !t; e.textContent = t || ""; };
-// A key is typed in a terminal, where it isn't shown.
+// "claude key" and "codex key" are for an account that runs on an API key.
 async function signIn(kind, account) {
   const [k, key] = kind.split(" ");
-  if (key) { const r = await api("sign-in", { kind: k, account, key: true }); $("#ac").close(); await load(); return show(r.id); }
+  if (key) return putKey(k, account);
   signing(k, account);
 }
 // Signing in: the link to open, the code to take there or bring back, and how it went.
@@ -295,7 +298,37 @@ sq(".x").onclick = signEnd;
 si.oncancel = (e) => { e.preventDefault(); signEnd(); };
 sq(".again").onclick = () => signing(sign.kind, sign.again);
 sq(".term").onclick = async () => { const id = sign.id; sign = null; signTurn++; si.close(); $("#ac").close(); await load(); show(id); };
-sq(".agent").onclick = () => { const { kind, account } = sign; signEnd(); $("#ac").close(); $("#add").onclick(); f.kind.value = kind; kindSet(); f.account.value = account === "default" ? "" : account; };
+sq(".agent").onclick = () => { const { kind, account } = sign; signEnd(); agentOn(kind, account); };
+// Putting in a key: a new account's, or another one for an account that has one. afk tries it before anything is changed.
+const ky = $("#ky"), kq = (q) => ky.querySelector(q), maker = (k) => (k === "claude" ? "Anthropic" : "OpenAI");
+let putting = null;
+function keyShow() {
+  const p = putting, i = kq("#kykey");
+  kq("h2").textContent = (p.kind === "claude" ? "Claude" : "Codex") + " API key" + (p.account ? " · " + p.account : "");
+  kq(".how").textContent = p.old ? "It takes the place of the key ending in " + p.old + ", once " + maker(p.kind) + " accepts it." : "afk asks " + maker(p.kind) + " whether it works, and keeps it on " + (info.host || "this machine") + ", readable only by you.";
+  kq(".how").hidden = i.hidden = kq("label").hidden = kq(".go").hidden = !!p.done;
+  i.disabled = kq(".go").disabled = !!p.busy;
+  kq(".go").textContent = p.busy ? "Testing…" : "Test and save";
+  kq(".done").textContent = p.done || ""; kq(".done").hidden = !p.done;
+  kq(".err").textContent = p.err || ""; kq(".err").hidden = !p.err;
+  kq(".agent").hidden = !p.done; kq(".x").textContent = p.done ? "Done" : "Cancel";
+}
+function putKey(kind, account, old) { putting = { kind, account, old }; kq("#kykey").value = ""; keyShow(); ky.showModal(); kq("#kykey").focus(); }
+kq("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const p = putting, i = kq("#kykey");
+  if (p.busy || p.done) return;
+  if (!i.value.trim()) return i.focus();
+  p.busy = true; p.err = ""; keyShow();
+  try { const r = await api("key", { kind: p.kind, account: p.account, key: i.value.trim(), again: !!p.old }); i.value = ""; p.account = r.account; p.done = "The key ending in " + r.ends + " is saved. " + r.said; } catch (x) { p.err = x.message; }
+  p.busy = false;
+  if (p.done) load().then(look).catch(() => {});
+  if (putting === p) { keyShow(); if (p.err) i.focus(); }
+};
+ky.onclose = () => { putting = null; kq("#kykey").value = ""; };
+kq(".x").onclick = () => ky.close();
+kq(".agent").onclick = () => { const { kind, account } = putting; ky.close(); agentOn(kind, account); };
+function agentOn(kind, account) { $("#ac").close(); $("#add").onclick(); f.kind.value = kind; kindSet(); f.account.value = account === "default" ? "" : account; }
 async function moveTo(s, to, force) {
   acErr("");
   try { await api("move", { name: s.id, account: to, force }); } catch (e) { acErr(e.message); }
@@ -320,22 +353,22 @@ function mover(label, says, to, go) {
 function accounts() {
   $("#ac .cards").replaceChildren(...accts.map((a) => {
     const c = el("article", null, "card"), h = el("header"), who = el("div"), on = info.sessions.filter((s) => s.kind === a.kind && (s.account || "default") === a.name);
-    who.append(el("b", (a.kind === "claude" ? "Claude" : "Codex") + " · " + a.name), el("small", !a.known ? "Looking…" : a.signed_in ? [a.email, a.plan].filter(Boolean).join(" · ") || "signed in" : "not signed in"));
-    const go = el("button", "New agent", null), si = el("button", a.known && !a.signed_in ? "Sign in" : "Sign in again", a.known && !a.signed_in ? "main" : "plain");
+    who.append(el("b", (a.kind === "claude" ? "Claude" : "Codex") + " · " + a.name), el("small", !a.known ? "Looking…" : a.key ? "API key ending in " + a.key.ends + (a.key.added ? " · put in " + day(a.key.added) : "") : a.signed_in ? [a.email, a.plan].filter(Boolean).join(" · ") || "signed in" : "not signed in"));
+    const go = el("button", "New agent", null), si = el("button", a.key ? "Change the key" : a.known && !a.signed_in ? "Sign in" : "Sign in again", (a.known && !a.signed_in) || a.key?.state === "refused" ? "main" : "plain");
     go.onclick = () => { $("#ac").close(); $("#add").onclick(); f.kind.value = a.kind; f.account.value = ""; kindSet(); f.account.value = a.name === "default" ? "" : a.name; };
-    si.onclick = () => signIn(a.kind, a.name).catch((e) => acErr(e.message));
+    si.onclick = () => a.key ? putKey(a.kind, a.name, a.key.ends) : signIn(a.kind, a.name).catch((e) => acErr(e.message));
     h.append(mark(a.kind), who, si, go);
-    if (a.name !== "default" && !on.length) { const x = el("button", "Remove", "bad plain"); x.onclick = () => { if (confirm("Sign out and remove the account " + a.name + " from this machine? Conversations stay.")) api("account-rm", { kind: a.kind, account: a.name }).then(look, (e) => acErr(e.message)); }; h.insertBefore(x, si); }
+    if (a.name !== "default" && !on.length) { const x = el("button", "Remove", "bad plain"); x.onclick = () => { if (confirm((a.key ? "Remove the account " + a.name + " and its key" : "Sign out and remove the account " + a.name) + " from this machine? Conversations stay.")) api("account-rm", { kind: a.kind, account: a.name }).then(look, (e) => acErr(e.message)); }; h.insertBefore(x, si); }
     c.append(h);
     if (a.usage.length) { const u = el("div", null, "use"); u.append(...a.usage.map((w) => { const d = el("div", w.what, w.percent >= 95 ? "full" : w.percent >= 80 ? "hi" : ""), i = el("i"); d.append(el("span", w.percent + "%" + (w.resets ? " · " + left(w.resets) + " left" : "")), i); i.style.setProperty("--p", w.percent + "%"); return d; })); c.append(u); }
-    else if (a.note) c.append(el("small", a.note));
+    else if (a.note) c.append(el("small", a.note[0].toUpperCase() + a.note.slice(1) + ".", ["refused", "credit"].includes(a.key?.state) ? "no" : ""));
     if (on.length) {
-      const o = el("div", null, "on"), to = accts.filter((x) => x.kind === a.kind && x.name !== a.name && x.signed_in);
+      const o = el("div", null, "on"), to = accts.filter((x) => x.kind === a.kind && x.name !== a.name && x.signed_in && x.key?.state !== "refused");
       o.append(...on.map((s) => {
         const d = el("div"), open = el("button", "Open", "plain");
         open.onclick = () => { $("#ac").close(); show(s.id); };
-        d.append(el("b", s.name), el("span", { busy: "working", waiting: "needs you" }[s.turn] || (s.state === "running" ? "idle" : s.state), "st " + s.turn), open);
-        if (s.to) { const w = el("small", "moves to " + s.to + " when it's done"), n = el("button", "Now", "plain"), x = el("button", "Stay", "plain"); n.onclick = () => { if (confirm("Stop what " + s.name + " is doing, and move it now?")) moveTo(s, s.to, true); }; x.onclick = () => moveTo(s, a.name); d.append(w, n, x); return d; }
+        d.append(el("b", s.name), el("span", at(s) || (s.state === "running" ? "idle" : s.state), "st " + (s.trouble && at(s) === s.trouble ? "crash" : s.turn)), open);
+        if (s.to) { const w = el("small", s.to === a.name ? "restarts with the new key when it's done" : "moves to " + s.to + " when it's done"), n = el("button", "Now", "plain"), x = el("button", "Stay", "plain"); n.hidden = s.to === a.name; n.onclick = () => { if (confirm("Stop what " + s.name + " is doing, and move it now?")) moveTo(s, s.to, true); }; x.onclick = () => moveTo(s, a.name); d.append(w, n, x); return d; }
         if (to.length) d.append(mover("Move " + s.name + " to another account", "Move to…", to, (v) => moveTo(s, v)));
         return d;
       }));
