@@ -58,7 +58,7 @@
 | `afk serve [--addr <name>:<port>]` | Puts the sessions [in a browser](browser.md), at `127.0.0.1:7420` unless you say otherwise. Anywhere else it's HTTPS, and needs [a certificate](browser.md#get-a-certificate). |
 | `afk key [--addr …]` | The link that signs a browser in. `--new` makes a new key. |
 | `afk ticket` | A link that works once, within a minute. |
-| `afk boot [on\|off]` | Whether sessions [come back](reboots.md) when the machine starts. `--serve <address>:<port>` has the web page start too. |
+| `afk boot [on\|off]` | Whether sessions [come back](reboots.md) when the machine starts. `--serve <name>:<port>` has the web page start too. |
 | `afk restore` | Brings back what's on record and isn't running. |
 | `afk upgrade [name]...` | Moves running sessions to a [new version](reboots.md#install-a-new-version-of-afk). |
 | `afk version` | The version. |

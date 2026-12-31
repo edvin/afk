@@ -26,7 +26,7 @@ afk looks for it on the `PATH` of the shell you start it from, and in the usual 
 
 ## The browser says I'm not signed in
 
-Open the link from `afk key` again. If you serve on another address than usual, add it: `afk key --addr <address>:<port>`. After `afk key --new`, restart `afk serve`.
+Open the link from `afk key` again. If `afk serve` isn't running, `afk key` can't know where you serve, so say it: `afk key --addr <name>:<port>`. After `afk key --new`, restart `afk serve`.
 
 ## The web page doesn't open by the machine's name
 
