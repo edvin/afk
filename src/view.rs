@@ -407,7 +407,7 @@ impl View {
                 let account = Some(name.clone()).filter(|n| n != "default");
                 match client::new(New { kind: kind.clone(), account, cwd: Some(self.folder()), ..Default::default() }) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) }
             }
-            Act::SignIn => match accounts::sign_in(&kind, &name, false) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) },
+            Act::SignIn => match accounts::sign_in(&kind, &name, false, false) { Ok(s) => { self.all = brief(); self.go(&s.id); } Err(e) => self.mode = failed(e) },
             Act::All(from, _) => {
                 self.mode = Mode::Account { kind: kind.clone(), name: name.clone(), at, bad: String::new(), wait: true };
                 let (tell, wake) = (self.tell.clone(), self.wake.clone());
@@ -597,11 +597,10 @@ impl View {
                 bad.clear();
                 match k {
                     Key::Esc | Key::Ctrl('c') => return Ok(After::Go),
-                    Key::Enter if typed.is_empty() => {}
-                    Key::Enter if accounts::names(&kind).contains(&typed) => bad = format!("There's an account {typed} already."),
+                    Key::Enter if !typed.is_empty() && accounts::names(&kind).contains(&typed) => bad = format!("There's an account {typed} already."),
                     // Signed in in a tab of its own, which closes when that's done.
                     Key::Enter => {
-                        match accounts::sign_in(&kind, &typed, key) {
+                        match accounts::sign_in(&kind, &typed, key, false) {
                             Ok(s) => { self.all = brief(); self.go(&s.id); return Ok(After::Go) }
                             Err(e) => bad = e,
                         }
@@ -870,7 +869,7 @@ impl View {
                     lines.push(row(t, wide, on, format!("{}{} {}{what}", c(t.green), if on { "●" } else { " " }, c(if on { t.mauve } else { t.text })), n));
                 }
                 lines.push((String::new(), 0));
-                let say = cut(if bad.is_empty() { "Type a name, like work. ↑ ↓ choose how, then Enter." } else { bad }, wide);
+                let say = cut(if bad.is_empty() { "A name, like work, or none. ↑ ↓ choose how, then Enter." } else { bad }, wide);
                 lines.push((format!("{}{say}", c(if bad.is_empty() { t.dim } else { t.red })), say.chars().count()));
             }
             Mode::Name { typed, bad } => {

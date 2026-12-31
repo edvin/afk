@@ -186,9 +186,12 @@ const form = $("#new form"), f = form.elements;
 function kindSet() {
   const k = f.kind.value;
   for (const l of form.querySelectorAll("[data-for]")) l.hidden = !l.dataset.for.split(" ").includes(k);
-  f.account.replaceChildren(new Option("This machine's login", ""), ...(info.accounts[k] || []).map((a) => new Option(a, a)));
+  // Who it is and how much is used, once that's known.
+  const says = (n, t) => { const a = accts.find((x) => x.kind === k && x.name === n); return [t, a?.known && !a.signed_in ? "not signed in" : a?.email, a?.usage.length ? most(a) + "% used" : ""].filter(Boolean).join(" · "); }, had = f.account.value;
+  f.account.replaceChildren(new Option(says("default", "This machine's login"), ""), ...(info.accounts[k] || []).map((a) => new Option(says(a, a), a)));
+  if ([...f.account.options].some((o) => o.value === had)) f.account.value = had;
 }
-$("#add").onclick = $("#add2").onclick = () => { form.querySelector(".err").hidden = true; f.name.value = f.prompt.value = ""; f.worktree.checked = false; $("#mem").hidden = !info.linux; kindSet(); $("#new").showModal(); };
+$("#add").onclick = $("#add2").onclick = () => { form.querySelector(".err").hidden = true; f.name.value = f.prompt.value = ""; f.worktree.checked = false; $("#mem").hidden = !info.linux; f.account.value = ""; kindSet(); $("#new").showModal(); api("accounts").then((r) => { accts = r.accounts; if ($("#new").open) kindSet(); }, () => {}); };
 $("#cancel").onclick = () => $("#new").close();
 f.kind.onchange = kindSet;
 form.onsubmit = async (e) => {
@@ -222,7 +225,77 @@ for (const op of ["resume", "shell"]) $("#" + op).onclick = () => { api(op, { na
 let accts = [];
 const left = (t) => { const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)); return m < 60 ? m + " min" : m < 2880 ? Math.floor(m / 60) + " h" : Math.round(m / 1440) + " d"; };
 const acErr = (t) => { const e = $("#ac .err"); e.hidden = !t; e.textContent = t || ""; };
-async function signIn(kind, account) { const [k, key] = kind.split(" "), r = await api("sign-in", { kind: k, account, key: !!key }); $("#ac").close(); await load(); show(r.id); }
+// A key is typed in a terminal, where it isn't shown.
+async function signIn(kind, account) {
+  const [k, key] = kind.split(" ");
+  if (key) { const r = await api("sign-in", { kind: k, account, key: true }); $("#ac").close(); await load(); return show(r.id); }
+  signing(k, account);
+}
+// Signing in: the link to open, the code to take there or bring back, and how it went.
+const si = $("#si"), sq = (q) => si.querySelector(q);
+let sign = null, signTurn = 0;
+const near = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+function signShow() {
+  const i = sign, on = i.state === "open" || i.state === "checking";
+  sq("h2").textContent = (i.state === "done" ? "Signed in" : "Sign in") + " · " + (i.kind === "claude" ? "Claude" : "Codex") + (i.account ? " · " + i.account : "");
+  sq(".wait").hidden = i.state !== "starting" && i.state !== "checking";
+  sq(".wait").textContent = i.state === "checking" ? "Signing in…" : "Getting the link…";
+  sq(".go").hidden = i.state !== "open";
+  if (i.link) sq("a").href = i.link;
+  sq(".shown").hidden = !i.code;
+  sq("output").textContent = i.code;
+  sq(".asked").hidden = !i.asks;
+  sq(".done").hidden = i.state !== "done";
+  sq(".done").textContent = "It's signed in" + (i.email ? " as " + i.email : "") + (i.plan ? " (" + i.plan + ")" : "") + "." + (i.same ? " That's the same account as " + i.same + ", so nothing is gained by having both. To use another one, sign out of it in your browser first and sign in again." : "");
+  sq(".err").hidden = !i.said;
+  sq(".err").textContent = i.said;
+  sq(".term").hidden = !i.id || !(on || i.state === "starting");
+  sq(".again").hidden = i.state !== "failed";
+  sq(".agent").hidden = i.state !== "done";
+  sq(".x").textContent = i.state === "done" ? "Done" : i.state === "failed" ? "Close" : "Cancel";
+}
+async function signing(kind, account) {
+  const turn = ++signTurn, fails = (e) => { if (turn === signTurn) { sign = { ...sign, state: "failed", said: e.message }; signShow(); } };
+  sign = { kind, account, state: "starting", link: "", code: "", said: "", id: "", again: account };
+  sq("#sicode").value = "";
+  signShow();
+  if (!si.open) si.showModal();
+  try {
+    const r = await api("sign-in", { kind, account, far: !near });
+    // Called off meanwhile.
+    if (turn !== signTurn) return void api("sign-in", { id: r.id, cancel: true }).catch(() => {});
+    sign = { ...sign, ...r }; signShow();
+    if (sign.asks && matchMedia("(pointer: fine)").matches) sq("a").focus();
+    while (sign.state !== "done" && sign.state !== "failed") {
+      await new Promise((d) => setTimeout(d, 1500));
+      if (turn !== signTurn) return;
+      const n = await api("sign-in", { id: sign.id }).catch((e) => { if (e.message === "signed out") throw e; return null; });
+      if (turn !== signTurn) return;
+      // One that's gone says no more whose it was.
+      if (n) { sign = { ...sign, ...n, kind: n.kind || sign.kind, account: n.account || sign.account }; signShow(); }
+    }
+    await load();
+    look().catch(() => {});
+  } catch (e) { fails(e); }
+}
+function signEnd() { signTurn++; if (sign?.id && !["done", "failed"].includes(sign.state)) api("sign-in", { id: sign.id, cancel: true }).then(() => load().then(look), () => {}); sign = null; if (si.open) si.close(); }
+sq("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const c = sq("#sicode"), turn = signTurn;
+  if (!sign?.asks || !c.value.trim()) return c.focus();
+  sign = { ...sign, state: "checking", said: "" }; signShow();
+  try { const r = await api("sign-in", { id: sign.id, code: c.value }); if (turn === signTurn && r.state !== "open") sign = { ...sign, ...r, kind: r.kind || sign.kind, account: r.account || sign.account }; }
+  catch (x) { if (turn === signTurn) sign = { ...sign, state: "open", said: x.message }; }
+  if (turn === signTurn) signShow();
+};
+const copied = (b, t) => navigator.clipboard?.writeText(t).then(() => { const w = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = w; }, 1200); }, () => {});
+sq(".link").onclick = (e) => copied(e.target, sign.link);
+sq(".copy").onclick = (e) => copied(e.target, sign.code);
+sq(".x").onclick = signEnd;
+si.oncancel = (e) => { e.preventDefault(); signEnd(); };
+sq(".again").onclick = () => signing(sign.kind, sign.again);
+sq(".term").onclick = async () => { const id = sign.id; sign = null; signTurn++; si.close(); $("#ac").close(); await load(); show(id); };
+sq(".agent").onclick = () => { const { kind, account } = sign; signEnd(); $("#ac").close(); $("#add").onclick(); f.kind.value = kind; kindSet(); f.account.value = account === "default" ? "" : account; };
 async function moveTo(s, to, force) {
   acErr("");
   try { await api("move", { name: s.id, account: to, force }); } catch (e) { acErr(e.message); }
@@ -249,7 +322,7 @@ function accounts() {
     const c = el("article", null, "card"), h = el("header"), who = el("div"), on = info.sessions.filter((s) => s.kind === a.kind && (s.account || "default") === a.name);
     who.append(el("b", (a.kind === "claude" ? "Claude" : "Codex") + " · " + a.name), el("small", !a.known ? "Looking…" : a.signed_in ? [a.email, a.plan].filter(Boolean).join(" · ") || "signed in" : "not signed in"));
     const go = el("button", "New agent", null), si = el("button", a.known && !a.signed_in ? "Sign in" : "Sign in again", a.known && !a.signed_in ? "main" : "plain");
-    go.onclick = () => { $("#ac").close(); $("#add").onclick(); f.kind.value = a.kind; kindSet(); f.account.value = a.name === "default" ? "" : a.name; };
+    go.onclick = () => { $("#ac").close(); $("#add").onclick(); f.kind.value = a.kind; f.account.value = ""; kindSet(); f.account.value = a.name === "default" ? "" : a.name; };
     si.onclick = () => signIn(a.kind, a.name).catch((e) => acErr(e.message));
     h.append(mark(a.kind), who, si, go);
     if (a.name !== "default" && !on.length) { const x = el("button", "Remove", "bad plain"); x.onclick = () => { if (confirm("Sign out and remove the account " + a.name + " from this machine? Conversations stay.")) api("account-rm", { kind: a.kind, account: a.name }).then(look, (e) => acErr(e.message)); }; h.insertBefore(x, si); }

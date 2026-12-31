@@ -136,6 +136,9 @@ pub fn spec_path(id: &str) -> Res<PathBuf> { Ok(run_dir()?.join(format!("{id}.js
 pub fn sock_path(id: &str) -> Res<PathBuf> { Ok(run_dir()?.join(format!("{id}.sock"))) }
 pub fn log_path(id: &str) -> Res<PathBuf> { Ok(run_dir()?.join(format!("{id}.log"))) }
 
+/// How a sign-in went, for whoever started it: its session is gone by then.
+pub fn signed_path(id: &str) -> Res<PathBuf> { Ok(run_dir()?.join(format!("{id}.signed"))) }
+
 /// What a keeper leaves its next version, for the moment between them.
 pub fn moved_path(id: &str) -> Res<PathBuf> { Ok(run_dir()?.join(format!("{id}.moved"))) }
 

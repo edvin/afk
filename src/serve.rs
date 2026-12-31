@@ -233,7 +233,15 @@ fn act(path: &str, b: &Value) -> Res<Value> {
             }
             client::ask(&s("name").ok_or("which?")?, json!({ "op": "move", "account": to, "force": b["force"] == true }))
         }
-        "/api/sign-in" => crate::accounts::sign_in(&s("kind").unwrap_or_default(), &s("account").ok_or("which account?")?, b["key"] == true).map(|n| json!({ "id": n.id })),
+        "/api/sign-in" => match s("id") {
+            Some(id) if b["cancel"] == true => crate::accounts::call_off(&id).map(|i| json!(i)),
+            Some(id) => match s("code") { Some(c) => crate::accounts::give_code(&id, &c), None => crate::accounts::signing_in(&id) }.map(|i| json!(i)),
+            None => {
+                let n = crate::accounts::sign_in(&s("kind").unwrap_or_default(), &s("account").unwrap_or_default(), b["key"] == true, b["far"] == true)?;
+                if b["key"] == true { return Ok(json!({ "id": n.id })) }
+                crate::accounts::signing_in_soon(&n.id, "", 15).map(|i| json!(i))
+            }
+        },
         "/api/account-rm" => crate::accounts::remove(&s("kind").unwrap_or_default(), &s("account").ok_or("which account?")?).map(|_| json!({ "ok": true })),
         "/api/wt-rm" => crate::worktrees::remove(&s("path").ok_or("which?")?, &crate::places()).map(|p| json!({ "removed": p })),
         _ => Err("unknown request".into()),

@@ -178,12 +178,16 @@ impl Screen {
     }
 
     /// The screen as plain text, with up to `history` lines above it.
-    pub fn text(&mut self, history: usize) -> String {
+    pub fn text(&mut self, history: usize) -> String { self.plain(history, false) }
+    /// The same, with a line that went over the edge whole again.
+    pub fn whole(&mut self) -> String { self.plain(0, true) }
+
+    fn plain(&mut self, history: usize, join: bool) -> String {
         self.settle(true);
         let up = history.min(self.term.grid().history_size()) as i32;
         let mut out = vec![];
         for l in -up..self.size.rows as i32 {
-            let mut s = String::new();
+            let mut s = if join && l > -up && self.line(l - 1).last().is_some_and(|c| c.flags.contains(Flags::WRAPLINE)) { out.pop().unwrap_or_default() } else { String::new() };
             for c in self.line(l).filter(|c| !c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)) {
                 // A tab is in the first of the cells it goes over.
                 s.push(if c.c == '\t' { ' ' } else { c.c });

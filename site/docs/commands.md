@@ -33,7 +33,7 @@
 | Command | |
 | --- | --- |
 | `afk account [--json]` | Lists the accounts and how much of each is used. |
-| `afk account add [claude\|codex] <name>` | Adds one. `--key` uses an API key. |
+| `afk account add [claude\|codex] [name]` | Adds one. `--key` uses an API key. `--json` starts the sign-in for another program ([how](scripts.md#sign-in-to-an-account)). |
 | `afk account login [claude\|codex] <name>` | Signs it in again. |
 | `afk account rm [claude\|codex] <name>` | Signs it out and removes it. |
 

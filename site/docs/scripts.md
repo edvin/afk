@@ -53,6 +53,31 @@ afk wt --json
 
 Each session has an `id` that never changes, while its name can. Commands take either.
 
+## Sign in to an account
+
+Another program can sign in to an account too, and show the link and the code its own way:
+
+```sh
+afk account add codex team --json --far
+afk account sign-in <id>
+echo "$CODE" | afk account code <id>
+afk account cancel <id>
+```
+
+Each answers with where the sign-in is:
+
+| Field | |
+| --- | --- |
+| `id` | the sign-in, for the other commands |
+| `state` | `starting`, `open` (go to the link), `checking`, `done` or `failed` |
+| `link` | the page to sign in at |
+| `code` | what to type in there (Codex) |
+| `asks` | whether the page gives a code to bring back with `afk account code` (Claude) |
+| `email`, `plan`, `same` | when it's done: who that is, and the account here that's the same one, if any |
+| `said` | what went wrong |
+
+`--far` is for when the browser is on another computer. `afk account login <name> --json` signs an account in again. Ask with `sign-in` every second or two until it's `done` or `failed`.
+
 ## Inside a session
 
 These are set for everything that runs in a session:

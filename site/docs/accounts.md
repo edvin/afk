@@ -11,7 +11,11 @@ afk account add work
 afk account add codex team
 ```
 
-The agent's own sign-in opens, and the account is ready when you've finished it. Without `claude` or `codex`, it's a Claude account.
+The agent's own sign-in opens, and the account is ready when you've finished it. Without `claude` or `codex`, it's a Claude account. Leave out the name, and afk picks one.
+
+You can do the same with <kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>a</kbd>, or in the browser under **Accounts**: open the link, sign in, and paste the code you get back (Claude) or type in the one that's shown (Codex). That also works from your phone, for a machine you aren't sitting at.
+
+> Your browser may already be signed in as someone else, so check who it says before you agree. afk tells you if you end up with the same account twice.
 
 Your settings, skills, plugins and conversations are shared between accounts. Only the login, and what belongs to it, is separate. API keys in your shell's environment, such as `ANTHROPIC_API_KEY`, aren't passed on to an agent that runs on an account you've added.
 

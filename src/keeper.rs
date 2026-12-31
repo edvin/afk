@@ -551,7 +551,7 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             let mut g = lock(k);
             let h = q["history"].as_u64().unwrap_or(0) as usize;
             let (x, y) = g.screen.cursor();
-            let text = if q["ansi"] == true { g.screen.lines(h) } else { g.screen.text(h) };
+            let text = if q["whole"] == true { g.screen.whole() } else if q["ansi"] == true { g.screen.lines(h) } else { g.screen.text(h) };
             Ok(json!({ "text": text, "cols": g.screen.size.cols, "rows": g.screen.size.rows, "cursor": [x, y] }))
         }
         // Where it is with what it was last asked, and its answer.

@@ -54,7 +54,7 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
   afk restore                              bring back now what's on record and not running
   afk rename [name] <new name>             call it something else; what runs in it doesn't notice
   afk account                              the logins agents can run on, and how much of each is used
-  afk account add [claude|codex] <name>    another one: signs in, and shares conversations and settings with the others
+  afk account add [claude|codex] [name]    another one: signs in, and shares conversations and settings with the others
                                           (--key: it runs on an API key, asked for, instead of a login)
   afk account login|rm [claude|codex] <name>
   afk screen <name> [--history <lines>]    what it shows
@@ -226,8 +226,9 @@ fn run(a: &[String]) -> Res<()> {
             let which = w.pop().or_else(|| std::env::var("AFK_SESSION").ok()).ok_or("Which session? afk rename <name> <new name>")?;
             client::rename(&which, &to)
         }
-        "account" | "accounts" => { let (j, wait, key) = (o.flag(&["--json"]), o.flag(&["--wait"]), o.flag(&["--key"]));
-            accounts::command(o.done(3)?, j, key).inspect_err(|e| if wait { print!("\n{e}\n\nEnter closes this."); let _ = std::io::Write::flush(&mut std::io::stdout()); let _ = std::io::stdin().read_line(&mut String::new()); })
+        "account" | "accounts" => { let h = accounts::How { json: o.flag(&["--json"]), wait: o.flag(&["--wait"]), key: o.flag(&["--key"]), far: o.flag(&["--far"]) };
+            let wait = h.wait;
+            accounts::command(o.done(3)?, h).inspect_err(|e| if wait { print!("\n{e}\n\nEnter closes this."); let _ = std::io::Write::flush(&mut std::io::stdout()); let _ = std::io::stdin().read_line(&mut String::new()); })
         }
         "account-key" => { print!("{}", accounts::key_of(&one(o.done(1)?)?)?); Ok(()) }
         "restore" => {

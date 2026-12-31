@@ -322,16 +322,134 @@ fn name_ok(name: &str) -> Res<()> {
     Ok(())
 }
 
-/// A session that signs an account in, a new one or one that's here; it's gone when that's done.
-pub fn sign_in(kind: &str, name: &str, key: bool) -> Res<Spec> {
+/// A name for an account that wasn't given one.
+fn a_name(kind: &str) -> String { let n = names(kind); (2..).map(|i| format!("account-{i}")).find(|x| !n.contains(x) && dir_of(kind, x).symlink_metadata().is_err()).unwrap() }
+
+/// A session that signs an account in, a new one (named here when it isn't: "") or one that's here; it's gone when
+/// that's done. `far`: whoever signs in isn't at this machine, so its own browser is of no use.
+pub fn sign_in(kind: &str, name: &str, key: bool, far: bool) -> Res<Spec> {
     if !KINDS.contains(&kind) { return Err("Claude's or Codex's?".into()) }
+    let given = if name.is_empty() { a_name(kind) } else { name.to_string() };
+    let name = given.as_str();
     let new = !names(kind).iter().any(|n| n == name);
     if new { name_ok(name)? }
     let me = sys::me().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "afk".into());
     let called = free_name(&format!("sign-in-{}", name.chars().take(28).collect::<String>()), "-", 1)?;
     let mut args = vec![me, "account".into(), if new { "add" } else { "login" }.into(), kind.into(), name.into(), "--wait".into()];
     if key { args.push("--key".into()) }
+    if far { args.push("--far".into()) }
     crate::client::new(crate::client::New { name: Some(called), kind: "command".into(), cwd: Some("~".into()), autoremove: true, args, ..Default::default() })
+}
+
+/// A sign-in under way: what's to be done for it, or how it went.
+#[derive(Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SignIn {
+    /// Its session, to open it or to call it off (by removing it).
+    pub id: String,
+    pub kind: String,
+    pub account: String,
+    /// starting, open (go to the link), checking, done, failed
+    pub state: String,
+    pub link: String,
+    /// To type in at the link.
+    pub code: String,
+    /// The page gives a code to bring back.
+    pub asks: bool,
+    pub email: String,
+    pub plan: String,
+    /// Another account here that is the same person's.
+    #[serde(default)]
+    pub same: String,
+    /// What went wrong.
+    pub said: String,
+}
+
+const CLOSES: &str = "Enter closes this.";
+
+/// What the agent's own sign-in shows.
+fn read_sign_in(text: &str, i: &mut SignIn) {
+    let ls: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if let Some(n) = ls.iter().rposition(|l| *l == CLOSES) {
+        i.state = "failed".into();
+        // From where it was asked for the code on: what came of it.
+        let from = ls[..n].iter().rposition(|l| l.starts_with("Paste code here") || l.contains("https://")).map_or(0, |p| p + 1);
+        i.said = ls[from..n].iter().filter(|l| !l.ends_with('…')).rev().take(3).rev().map(|l| if l.ends_with(['.', '!', '?', ':']) { l.to_string() } else { format!("{l}.") }).collect::<Vec<_>>().join(" ");
+        return;
+    }
+    let link = ls.iter().rev().find_map(|l| l.find("https://").map(|p| l[p..].split_whitespace().next().unwrap_or("").to_string())).unwrap_or_default();
+    // Only to the makers of the two; nothing else on screen is passed on as a place to sign in.
+    let host = link[8.min(link.len())..].split(['/', '?', ':', '#']).next().unwrap_or("").to_string();
+    if !["claude.ai", "claude.com", "anthropic.com", "openai.com", "chatgpt.com"].iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) { return }
+    i.link = link;
+    if i.kind == "codex" {
+        i.code = ls.iter().find(|l| l.len() >= 7 && l.len() <= 14 && l.contains('-') && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')).map(|l| l.to_string()).unwrap_or_default();
+        i.state = "open".into();
+    } else if let Some(l) = ls.iter().rev().find(|l| l.starts_with("Paste code here")) {
+        i.asks = true;
+        i.state = if l.split_once('>').is_some_and(|x| !x.1.trim().is_empty()) { "checking" } else { "open" }.into();
+    }
+}
+
+/// How a sign-in is getting on.
+pub fn signing_in(id: &str) -> Res<SignIn> {
+    let over = || fs::read_to_string(signed_path(id).ok()?).ok().and_then(|s| serde_json::from_str::<SignIn>(&s).ok());
+    if !id.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("Not a sign-in.".into()) }
+    if let Some(i) = over() { return Ok(i) }
+    let gone = || over().unwrap_or(SignIn { id: id.into(), state: "failed".into(), said: "The sign-in was called off.".into(), ..Default::default() });
+    let Ok(s) = load(id) else { return Ok(gone()) };
+    let at = s.args.iter().position(|a| a == "account").filter(|_| s.args.iter().any(|a| a == "--wait")).ok_or("Not a sign-in.")?;
+    let mut i = SignIn { id: s.id.clone(), kind: s.args[at + 2].clone(), account: s.args[at + 3].clone(), state: "starting".into(), ..Default::default() };
+    let Ok(v) = crate::client::ask(&s.id, serde_json::json!({ "op": "text", "whole": true })) else { return Ok(gone()) };
+    read_sign_in(v["text"].as_str().unwrap_or(""), &mut i);
+    if i.state == "failed" { signed(&i); let _ = crate::client::remove(&s.id); }
+    Ok(i)
+}
+
+fn signed(i: &SignIn) {
+    // Those nobody asked about any more.
+    for e in run_dir().ok().and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "signed")) {
+        if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() > 3600)) { let _ = fs::remove_file(e.path()); }
+    }
+    let Ok(p) = signed_path(&i.id) else { return };
+    let t = p.with_extension("signing");
+    let _ = sys::private(fs::OpenOptions::new().create(true).truncate(true).write(true)).open(&t).and_then(|mut f| f.write_all(&serde_json::to_vec(i).unwrap())).and_then(|_| fs::rename(&t, &p));
+}
+
+/// Until there's something to do for it, or it's over.
+pub fn signing_in_soon(id: &str, not: &str, secs: u64) -> Res<SignIn> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let i = signing_in(id)?;
+        if (i.state != "starting" && i.state != not) || Instant::now() > until { return Ok(i) }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+/// Called off: its session ended, and a new account it hadn't signed in yet gone with it.
+pub fn call_off(id: &str) -> Res<SignIn> {
+    let mut i = signing_in(id)?;
+    if ["done", "failed"].contains(&i.state.as_str()) { return Ok(i) }
+    let new = load(id)?.args.iter().any(|a| a == "add");
+    crate::client::remove(id)?;
+    // It may just have got there.
+    let i = if status(&i.kind, &i.account, &environment()["PATH"]).is_ok_and(|s| s.0) && new { signing_in(id)? } else {
+        if new { let _ = drop_dir(&i.kind, &i.account); }
+        (i.state, i.said) = ("failed".into(), "The sign-in was called off.".into());
+        signed(&i);
+        i
+    };
+    Ok(i)
+}
+
+/// The code from the page, typed in.
+pub fn give_code(id: &str, code: &str) -> Res<SignIn> {
+    let code = code.trim();
+    if code.len() < 6 || code.len() > 1000 || !code.bytes().all(|c| c.is_ascii_graphic()) { return Err("That isn't the code: copy it whole from the page.".into()) }
+    let i = signing_in(id)?;
+    if !i.asks { return Err(if i.said.is_empty() { "It isn't asking for a code.".into() } else { i.said }) }
+    if i.state != "open" { return Ok(i) }
+    crate::client::ask(id, serde_json::json!({ "op": "send", "text": code, "typed": true, "enter": true }))?;
+    signing_in_soon(id, "checking", 1)
 }
 
 /// A line typed without showing it.
@@ -364,7 +482,7 @@ fn take_key(kind: &str, name: &str) -> Res<()> {
     said(c, &k, 20).filter(|r| r.0).map(|_| ()).ok_or("Codex didn't take that key.".into())
 }
 
-fn login(kind: &str, name: &str, key: bool) -> Res<Account> {
+fn login(kind: &str, name: &str, key: bool, far: bool) -> Res<(Account, String)> {
     if !std::io::stdin().is_terminal() { return Err("Signing in needs a terminal.".into()) }
     let path = environment()["PATH"].clone();
     if key || on_key(kind, name) {
@@ -373,13 +491,13 @@ fn login(kind: &str, name: &str, key: bool) -> Res<Account> {
         let a = info(kind, name, &path);
         if !a.signed_in { return Err(format!("{name} isn't signed in.")) }
         println!("\n{name} runs on that key.");
-        return Ok(a);
+        return Ok((a, String::new()));
     }
     let mut c = agent(kind, name, &path)?;
     if kind == "claude" { c.args(["auth", "login"]); } else {
         c.arg("login");
         // Its page answers to this machine: from another one, a code is typed in instead.
-        if cfg!(target_os = "linux") || std::env::var("SSH_CONNECTION").is_ok() { c.arg("--device-auth"); }
+        if far || cfg!(target_os = "linux") || std::env::var("SSH_CONNECTION").is_ok() { c.arg("--device-auth"); }
     }
     println!("Signing in the {} account {name}. Your browser may be signed in as someone else: check who it is before you agree.\n", title(kind));
     let ok = c.status().map_err(|e| e.to_string())?.success();
@@ -388,15 +506,27 @@ fn login(kind: &str, name: &str, key: bool) -> Res<Account> {
     for _ in 0..2 { if ok && !a.signed_in { a = info(kind, name, &path) } }
     if !ok || !a.signed_in { return Err(format!("{name} isn't signed in.")) }
     println!("\n{name} is signed in{}{}.", if a.email.is_empty() { String::new() } else { format!(" as {}", a.email) }, if a.plan.is_empty() { String::new() } else { format!(" ({})", a.plan) });
-    if !a.email.is_empty() { if let Some(o) = names(kind).iter().filter(|n| *n != name).map(|n| info(kind, n, &path)).find(|o| o.email == a.email && o.plan == a.plan) { println!("Note: {} is signed in as the same person.", o.name) } }
-    Ok(a)
+    let same = if a.email.is_empty() { String::new() } else { names(kind).iter().filter(|n| *n != name).map(|n| info(kind, n, &path)).find(|o| o.email == a.email && o.plan == a.plan).map(|o| o.name).unwrap_or_default() };
+    if !same.is_empty() { println!("Note: {same} is signed in as the same person.") }
+    Ok((a, same))
 }
 
 pub fn title(kind: &str) -> &'static str { if kind == "claude" { "Claude" } else { "Codex" } }
 
-pub fn command(mut w: Vec<String>, as_json: bool, key: bool) -> Res<()> {
+/// How it's asked for: as data, on a key, from elsewhere, and by a sign-in's own session.
+#[derive(Default)]
+pub struct How { pub json: bool, pub key: bool, pub far: bool, pub wait: bool }
+
+pub fn command(mut w: Vec<String>, h: How) -> Res<()> {
+    let How { json: as_json, key, far, wait } = h;
     let what = if w.is_empty() { "ls".into() } else { w.remove(0) };
-    let kind = if w.first().is_some_and(|k| KINDS.contains(&k.as_str())) && (w.len() > 1 || what == "ls") { w.remove(0) } else { String::new() };
+    if ["sign-in", "code", "cancel"].contains(&what.as_str()) {
+        let id = w.pop().filter(|_| w.is_empty()).ok_or(format!("afk account {what} <id>"))?;
+        let i = if what == "code" { let mut c = String::new(); std::io::stdin().read_line(&mut c).map_err(|e| e.to_string())?; give_code(&id, &c)? } else if what == "cancel" { call_off(&id)? } else { signing_in(&id)? };
+        println!("{}", serde_json::to_string_pretty(&i).unwrap());
+        return Ok(());
+    }
+    let kind = if w.first().is_some_and(|k| KINDS.contains(&k.as_str())) && (w.len() > 1 || what == "ls" || what == "add") { w.remove(0) } else { String::new() };
     if what == "ls" {
         let l = full(list(&if kind.is_empty() { KINDS.to_vec() } else { vec![kind.as_str()] }));
         if as_json { println!("{}", serde_json::to_string_pretty(&l).unwrap()); return Ok(()) }
@@ -408,21 +538,32 @@ pub fn command(mut w: Vec<String>, as_json: bool, key: bool) -> Res<()> {
         crate::table(&rows);
         return Ok(());
     }
+    if what == "add" && w.is_empty() { w.push(a_name(if kind.is_empty() { "claude" } else { &kind })) }
     let name = w.pop().filter(|_| w.is_empty()).ok_or(format!("afk account {what} [claude|codex] <name>"))?;
     let kind = if kind.is_empty() {
         let has: Vec<_> = KINDS.iter().filter(|k| what != "add" && names(k).contains(&name)).collect();
         if has.len() > 1 { return Err(format!("Claude's or Codex's? afk account {what} claude {name}, or codex")) }
         has.first().unwrap_or(&&"claude").to_string()
     } else { kind };
+    // Not in this terminal: started, and what to do for it said as data.
+    if as_json && matches!(what.as_str(), "add" | "login") {
+        if key { return Err("A key is typed in a terminal; leave out --json.".into()) }
+        if what == "login" && name != "default" { agents::account_dir(&kind, &name)?; }
+        if what == "add" && dir_of(&kind, &name).symlink_metadata().is_ok() { return Err(format!("There's a {} account {name} already.", title(&kind))) }
+        println!("{}", serde_json::to_string_pretty(&signing_in_soon(&sign_in(&kind, &name, false, far)?.id, "", 15)?).unwrap());
+        return Ok(());
+    }
+    // For whoever asked for it: this session is gone in a moment.
+    let tell = |(a, same): (Account, String)| if wait { if let Ok(id) = std::env::var("AFK_ID") { signed(&SignIn { id, kind: a.kind, account: a.name, state: "done".into(), email: a.email, plan: a.plan, same, ..Default::default() }) } };
     match what.as_str() {
         "add" => {
             name_ok(&name)?;
             let d = dir_of(&kind, &name);
             if d.symlink_metadata().is_ok() { return Err(format!("There's a {} account {name} already. `afk account login {kind} {name}` signs it in again.", title(&kind))) }
             link(&kind, &name)?;
-            login(&kind, &name, key).map(|_| ()).inspect_err(|_| { let _ = drop_dir(&kind, &name); })
+            login(&kind, &name, key, far).map(tell).inspect_err(|_| { let _ = drop_dir(&kind, &name); })
         }
-        "login" => { if name != "default" { agents::account_dir(&kind, &name)?; } login(&kind, &name, key).map(|_| ()) }
+        "login" => { if name != "default" { agents::account_dir(&kind, &name)?; } login(&kind, &name, key, far).map(tell) }
         "rm" => { remove(&kind, &name)?; println!("{name} is signed out and removed. Conversations had on it are still here."); Ok(()) }
         _ => Err("afk account · afk account add, login or rm [claude|codex] <name>".into()),
     }
@@ -461,6 +602,19 @@ pub fn left(u: &Window) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sign_ins_are_read() {
+        let read = |kind: &str, t: &str| { let mut i = super::SignIn { kind: kind.into(), state: "starting".into(), ..Default::default() }; super::read_sign_in(t, &mut i); i };
+        let page = "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?a=1&b=2\nPaste code here if prompted >";
+        let i = read("claude", page);
+        assert_eq!((i.state.as_str(), i.link.as_str(), i.asks), ("open", "https://claude.ai/oauth/authorize?a=1&b=2", true));
+        assert_eq!(read("claude", &format!("{page} abc#def")).state, "checking");
+        let i = read("claude", &format!("{page} abc\nFinishing sign-in…\nLogin failed: bad code\n\nwork isn't signed in.\n\nEnter closes this."));
+        assert_eq!((i.state.as_str(), i.said.as_str()), ("failed", "Login failed: bad code. work isn't signed in."));
+        let i = read("codex", "1. Open this link in your browser\n   https://auth.openai.com/codex/device\n2. Enter this one-time code (expires in 15 minutes)\n   WNP3-HK3DI\n");
+        assert_eq!((i.state.as_str(), i.code.as_str(), i.asks), ("open", "WNP3-HK3DI", false));
+        assert_eq!(read("claude", "https://claude.ai.evil.example/x\nPaste code here >").state, "starting");
+    }
     #[test]
     fn times_and_text() {
         assert_eq!(super::when("2026-12-29T22:10:00+00:00"), Some(1798582200));
