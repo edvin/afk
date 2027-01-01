@@ -544,15 +544,59 @@ fn reg(a: &[&str]) -> Res<()> {
 }
 pub fn is_at_boot() -> bool { reg(&["query", RUN, "/v", "afk"]).is_ok() }
 
+fn web(what: &str) -> Res<PathBuf> { Ok(crate::spec::run_dir()?.join(format!("web.{what}"))) }
+
+/// The web page served by a process of its own, without a window; the one there was ends. Windows itself starts only
+/// services that an administrator put there and that run as someone else, so this is started at login instead.
+pub fn start_web(addr: &str) -> Res<()> {
+    stop_web()?;
+    for h in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] { unsafe { SetHandleInformation(std_handle(h), HANDLE_FLAG_INHERIT, 0); } }
+    let log = web("log")?;
+    let start = |flags: u32| {
+        let f = File::create(&log)?;
+        Command::new(std::env::current_exe()?).args(["serve", "--kept", "--addr", addr]).stdin(Stdio::null()).stdout(f.try_clone()?).stderr(f).current_dir(home()).env_remove("AFK_ID").env_remove("AFK_SESSION").creation_flags(flags).spawn()
+    };
+    let c = start(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(CREATE_NO_WINDOW)).map_err(|e| e.to_string())?;
+    fs::write(web("pid")?, c.id().to_string()).map_err(|e| e.to_string())
+}
+
+fn stop_web() -> Res<()> {
+    let f = web("pid")?;
+    let Some(pid) = fs::read_to_string(&f).ok().and_then(|s| s.trim().parse::<i32>().ok()) else { return Ok(()) };
+    // Its number may be another's by now.
+    if args(pid).is_some_and(|a| a.get(1).is_some_and(|x| x == "serve") && a.get(2).is_some_and(|x| x == "--kept")) {
+        let h = open(pid, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE).ok_or("The web page's process can't be ended.")?;
+        unsafe { TerminateProcess(h.as_raw_handle(), 0); WaitForSingleObject(h.as_raw_handle(), 5000); }
+    }
+    let _ = fs::remove_file(f);
+    Ok(())
+}
+
 pub fn at_boot(on: bool, serve: Option<&str>) -> Res<Vec<String>> {
-    if serve.is_some() { return Err("Serving from the start isn't there on Windows yet: `afk boot on`, and `afk serve` by hand.".into()) }
     if !on {
-        if is_at_boot() { reg(&["delete", RUN, "/v", "afk", "/f"])? }
+        for v in ["afk", "afk-web"] { if reg(&["query", RUN, "/v", v]).is_ok() { reg(&["delete", RUN, "/v", v, "/f"])? } }
+        stop_web()?;
         return Ok(vec!["Sessions don't come back by themselves any more, but when you first run `afk` after a restart.".into()])
     }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    reg(&["add", RUN, "/v", "afk", "/t", "REG_SZ", "/d", &format!("\"{}\" restore --boot", me.display()), "/f"])?;
-    Ok(vec!["Sessions come back when you log in to Windows.".into()])
+    let put = |v: &str, a: &str| reg(&["add", RUN, "/v", v, "/t", "REG_SZ", "/d", &format!("\"{}\" {a}", me.display()), "/f"]);
+    let mut say = vec!["Sessions come back when you log in to Windows.".to_string()];
+    if let Some(a) = serve {
+        crate::serve::can(a)?;
+        stop_web()?;
+        let used = match std::net::TcpListener::bind(a) { Ok(_) => false, Err(e) if e.kind() == io::ErrorKind::AddrInUse => true, Err(e) => return Err(format!("{a}: {e}")) };
+        put("afk-web", &format!("serve --apart --addr {a}"))?;
+        start_web(a)?;
+        let url = crate::wire::url(a);
+        if used { say.push(format!("{a} is in use, by an `afk serve` in another window most likely. Close that one, and {url} is served without a window a few seconds later.")) }
+        else {
+            let up = (0..100).any(|_| { std::thread::sleep(Duration::from_millis(100)); crate::serve::running(true).is_ok() });
+            if !up { return Err(format!("The web page didn't start: {}", fs::read_to_string(web("log")?).unwrap_or_default().trim())) }
+            say.push(format!("They're served at {url} from now on, without a window (`afk key` signs a browser in)."));
+        }
+    }
+    put("afk", "restore --boot")?;
+    Ok(say)
 }
 
 /// Nothing is left: a job ends with its keeper.

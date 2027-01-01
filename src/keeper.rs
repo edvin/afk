@@ -497,6 +497,23 @@ impl Keep {
     }
 }
 
+/// Whether it's only the mouse moving with no button down, or a window saying it's left.
+fn passing(mut b: &[u8]) -> bool {
+    if b.is_empty() { return false }
+    while !b.is_empty() {
+        let code = |c: u32| c & 32 > 0 && c & 3 == 3 && c < 64;
+        b = if let Some(r) = b.strip_prefix(b"\x1b[O") { r }
+            else if let Some(r) = b.strip_prefix(b"\x1b[<") {
+                let Some(end) = r.iter().position(|c| matches!(c, b'M' | b'm')) else { return false };
+                if !std::str::from_utf8(&r[..end]).ok().and_then(|s| s.split(';').next()?.parse().ok()).is_some_and(code) { return false }
+                &r[end + 1..]
+            }
+            else if let Some(r) = b.strip_prefix(b"\x1b[M").filter(|r| r.len() >= 3 && r[0] >= 32 && code(r[0] as u32 - 32)) { &r[3..] }
+            else { return false };
+    }
+    true
+}
+
 fn typed(k: &K, b: Vec<u8>) {
     let mut g = lock(k);
     if g.input.is_some() {
@@ -754,8 +771,8 @@ fn attach(k: &K, mut rd: BufReader<Conn>, w: Conn, q: &Value) -> io::Result<()> 
     while let Ok((t, b)) = read_frame(&mut rd) {
         match t {
             b'i' => {
-                // Whoever types has the session at their size.
-                { let mut g = lock(k); if let Some(s) = g.clients.iter().find(|c| c.id == id).map(|c| c.size) { g.resize(s) } }
+                // Whoever types or clicks has the session at their size; not who only moves the mouse over it or leaves it.
+                if !passing(&b) { let mut g = lock(k); if let Some(s) = g.clients.iter().find(|c| c.id == id).map(|c| c.size) { g.resize(s) } }
                 typed(k, b)
             }
             b'r' => {
@@ -860,5 +877,14 @@ fn watch(k: &K) {
             g.record(None);
             g.tell();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn who_only_passes_by() {
+        for b in ["\x1b[<35;10;5M", "\x1b[<35;10;5M\x1b[<35;11;5M", "\x1b[<39;1;1M", "\x1b[O", "\x1b[MC!!"] { assert!(super::passing(b.as_bytes()), "{b:?}") }
+        for b in ["", "a", "\x1b", "\x1b[A", "\x1b[I", "\x1b[<0;10;5M", "\x1b[<0;10;5m", "\x1b[<32;10;5M", "\x1b[<64;10;5M", "\x1b[<35;10;5Ma", "\x1b[<35;10", "\x1b[M !!"] { assert!(!super::passing(b.as_bytes()), "{b:?}") }
     }
 }

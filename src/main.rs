@@ -282,6 +282,10 @@ fn run(a: &[String]) -> Res<()> {
             if !t.is_empty() { q["text"] = json!(t) }
             client::ask(&n, q).map(|_| ())
         }
+        #[cfg(windows)]
+        "serve" if o.flag(&["--kept"]) => { let a = o.value(&["--addr"])?.ok_or("--addr")?; o.done(0)?; serve::kept(&a) }
+        #[cfg(windows)]
+        "serve" if o.flag(&["--apart"]) => { let a = o.value(&["--addr"])?.ok_or("--addr")?; o.done(0)?; sys::start_web(&a) }
         "serve" => { let a = o.value(&["--addr"])?.unwrap_or_else(|| "127.0.0.1:7420".into()); o.done(0)?; serve::main(&a) }
         "upgrade" => {
             let w = o.done(usize::MAX)?;

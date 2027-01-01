@@ -399,8 +399,7 @@ pub fn at_boot(on: bool, serve: Option<&str>) -> Res<Vec<String>> {
     let [restore, web] = units();
     let put = |p: &Path, s: String| fs::create_dir_all(p.parent().unwrap()).and_then(|_| fs::write(p, s)).map_err(|e| format!("{}: {e}", p.display()));
     if let Some(a) = serve {
-        if !a.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) || a.contains(char::is_whitespace) { return Err(format!("{a} isn't an address with a port, like 127.0.0.1:7420")) }
-        crate::wire::Tls::of(a)?;
+        crate::serve::can(a)?;
     }
     let mut say = vec![];
     if cfg!(target_os = "linux") {

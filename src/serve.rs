@@ -66,6 +66,22 @@ fn redeem(t: &str) -> bool {
     ok
 }
 
+/// Whether it can be served there: an address with a port, and a certificate where it takes one.
+pub fn can(a: &str) -> Res<()> {
+    if !a.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) || a.contains(|c: char| c.is_whitespace() || c == '"') { return Err(format!("{a} isn't an address with a port, like 127.0.0.1:7420")) }
+    Tls::of(a).map(|_| ())
+}
+
+/// Served for as long as the machine is on: when it can't be (its address is in use, or the network isn't there yet), tried again.
+#[cfg(windows)]
+pub fn kept(addr: &str) -> ! {
+    let mut said = String::new();
+    loop {
+        if let Err(e) = main(addr) { if e != said { eprintln!("{e}. Trying again every 5 seconds."); said = e } }
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
 pub fn main(addr: &str) -> Res<()> {
     std::env::set_var("AFK_SERVE", "1");
     crate::kept::restore_and_say(true);

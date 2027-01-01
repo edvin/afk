@@ -75,7 +75,9 @@ At `127.0.0.1` the page is plain HTTP. It never leaves the machine, and browsers
 afk boot on --serve box.example.com:7420
 ```
 
-The page then starts with the machine, together with [your sessions](reboots.md).
+The page then starts now and with the machine, together with [your sessions](reboots.md). On Windows and a Mac that's when you log in. Without a certificate, use `127.0.0.1:7420`.
+
+On Windows it has no window to keep open. Close an `afk serve` you started by hand, as only one can use the address. After you install a newer afk, run the same command again, so that the page comes from the new one.
 
 ## The key
 

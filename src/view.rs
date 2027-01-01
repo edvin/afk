@@ -335,7 +335,7 @@ impl View {
                     if !h.is_empty() { out(&h) }
                 }
                 Ok((b's', b)) => if let Ok(s) = serde_json::from_slice::<Status>(&b) {
-                    if (s.cols, s.rows) != (self.screen.size.cols, self.screen.size.rows) { self.screen.resize(Size { cols: s.cols, rows: s.rows }) }
+                    if (s.cols, s.rows) != (self.screen.size.cols, self.screen.size.rows) { self.screen.resize(Size { cols: s.cols, rows: s.rows }); self.drawn.clear() }
                     if let Some(x) = self.all.iter_mut().find(|x| x.id == s.id) { x.name = s.name.clone() }
                     if s.state != self.st.state || s.since != self.st.since { self.aside = false }
                     self.st = s;
@@ -728,8 +728,9 @@ impl View {
         self.over(&mut rows);
         rows.push(self.bar());
         let mut o = String::new();
+        // Cleared first: after a row as wide as the window, clearing the rest of it takes its last character too.
         for (y, r) in rows.iter().enumerate() {
-            if self.drawn.get(y) != Some(r) { o.push_str(&format!("\x1b[{};1H{r}\x1b[0m\x1b[K", y + 1)) }
+            if self.drawn.get(y) != Some(r) { o.push_str(&format!("\x1b[{};1H\x1b[0m\x1b[K{r}\x1b[0m", y + 1)) }
         }
         let title = if self.st.title.is_empty() { self.name() } else { format!("{} · {}", self.name(), self.st.title) };
         let modes = format!("{}\x1b[?1000h\x1b[?100{}h\x1b[?1006h\x1b]2;{}\x07", self.screen.modes(), if self.screen.all_motion() { 3 } else { 2 }, title.chars().filter(|c| !c.is_control()).collect::<String>());
@@ -737,7 +738,8 @@ impl View {
         let at = self.screen.shown_cursor().filter(|(x, y)| *y < h && *x < self.size.cols as usize && matches!(self.mode, Mode::Plain | Mode::Prefix) && !self.over_ended());
         o.push_str(&match at { Some((x, y)) => format!("\x1b[{};{}H\x1b[?25h", y + 1, x + 1), None => String::new() });
         self.drawn = rows;
-        out(format!("\x1b[?2026h\x1b[?25l{o}\x1b[?2026l").as_bytes());
+        // Nothing wraps meanwhile: a row that turns out wider here than it should be is cut off, and doesn't spill into the next.
+        out(format!("\x1b[?2026h\x1b[?25l\x1b[?7l{o}\x1b[?7h\x1b[?2026l").as_bytes());
     }
 
     fn bar(&mut self) -> String {

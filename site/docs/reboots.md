@@ -24,7 +24,7 @@ Without any setup, your sessions come back when you first run `afk` after the re
 afk boot on
 ```
 
-On Linux this is when the machine starts. On a Mac or Windows it's when you log in. With `--serve` the [web page](browser.md) starts as well (not on Windows yet):
+On Linux this is when the machine starts. On a Mac or Windows it's when you log in. With `--serve` the [web page](browser.md) starts as well:
 
 ```sh
 afk boot on --serve 127.0.0.1:7420

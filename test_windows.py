@@ -137,6 +137,8 @@ def looking():
     afk('send', 'view', 'echo ty^ped', '--enter'); seen('in', '\ntyped', 'what is typed there gets to it'); seen('view', '\ntyped', 'and shows there')
     afk('send', 'view', '--key', 'ctrl-b', '--key', 's'); time.sleep(1); check('the list of sessions comes up', 'type to find' in screen('view'), screen('view')); afk('send', 'view', '--key', 'esc'); time.sleep(.5)
     afk('send', 'view', '--key', 'up', '--enter'); check('arrow keys work', until(lambda: screen('in').count('\ntyped') > 1), screen('in'))
+    w = st('view')['cols']; full = ('abcdefghij' * 60)[:w]; afk('send', 'in', f'echo {full}', '--enter')
+    check('a row as wide as the window shows its last letter', until(lambda: full in screen('in').split('\n')) and until(lambda: full in screen('view').split('\n'), 5), screen('view'))
     afk('send', 'view', '--key', 'ctrl-b', '--key', 'd'); seen('view', 'carries on', 'and it is left running'); check('still there', st('in')['state'] == 'running'); afk('rm', 'view')
 
 def ws(port, key, name):
@@ -158,15 +160,30 @@ def browser():
         try:
             while b'\nweb-ok' not in got and len(got) < 1 << 20: got += s.recv(65536)
         except socket.timeout: pass
-        check('and takes typing', b'web-ok' in got, got[-400:]); s.close()
+        check('and takes typing', b'web-ok' in got, got[-400:])
+        size = lambda: (st('in')['cols'], st('in')['rows']); o, _ = ws(port, key, 'in'); wsend(o, 1, b'110 35'); until(lambda: size() == (110, 35))
+        wsend(s, 2, b'\x1b[<35;5;5M'); wsend(s, 2, b'\x1b[O'); time.sleep(1); check('moving the mouse over it leaves its size alone', size() == (110, 35), size())
+        wsend(s, 2, b' '); check('typing takes it', until(lambda: size() == (90, 30)), size()); s.close(); o.close()
     finally: p.kill()
+    p.wait()
+    # Served without a window, from now on and at each login.
+    run = lambda v: subprocess.run(['reg', 'query', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run', '/v', v], capture_output=True, text=True).stdout.strip()
+    up = lambda: urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=2).status == 200
+    pid = lambda: open(os.path.join(os.environ['AFK_DIR'], 'web.pid')).read()
+    out = afk('boot', 'on', '--serve', f'127.0.0.1:{port}'); check('the page is served without a window', 'without a window' in out and up() and alive(pid()), out)
+    check('and at each login', 'serve --apart --addr' in run('afk-web') and 'restore --boot' in run('afk'), run('afk-web'))
+    was = pid(); afk('serve', '--apart', '--addr', f'127.0.0.1:{port}'); check('started again, it takes the place of the one before', pid() != was and not alive(was) and until(up), (was, pid()))
+    was = pid(); out = afk('boot', 'off'); check('and it can be turned off', not alive(was) and not run('afk-web') and not run('afk'), (alive(was), run('afk-web'), run('afk'), out))
+    with socket.socket() as x:
+        x.bind(('127.0.0.1', port)); x.listen(); out = afk('boot', 'on', '--serve', f'127.0.0.1:{port}'); check('an address in use is said', 'in use' in out, out)
+    check('and it is served once that is free', until(lambda: up(), 20), open(os.path.join(os.environ['AFK_DIR'], 'web.log')).read()); afk('boot', 'off')
 
 for part in (starting, powershell, inside, ending, keeping, agents, rebooting, trees, looking, browser):
     print('--', part.__name__)
     try: part()
     except Exception as e: import traceback; traceback.print_exc(); check(part.__name__ + ' went through', False, repr(e))
 for s in ls(): afk('rm', s['id'])
-check('nothing is left', not ls() and not [f for f in os.listdir(os.path.join(os.environ['AFK_DIR'], 'kept')) if f.endswith(('.json', '.screen'))] and not os.listdir(os.environ['AFK_DIR']) or set(f.split('.')[-1] for f in os.listdir(os.environ['AFK_DIR'])) <= {'lock', 'last', 'served', 'served-by', 'since', 'tickets', 'kept'}, os.listdir(os.environ['AFK_DIR']))
+check('nothing is left', not ls() and not [f for f in os.listdir(os.path.join(os.environ['AFK_DIR'], 'kept')) if f.endswith(('.json', '.screen'))] and not os.listdir(os.environ['AFK_DIR']) or set(f.split('.')[-1] for f in os.listdir(os.environ['AFK_DIR'])) <= {'lock', 'last', 'log', 'served', 'served-by', 'since', 'tickets', 'kept'}, os.listdir(os.environ['AFK_DIR']))
 os.environ['USERPROFILE'] = REAL; shutil.rmtree(T, ignore_errors=True)
 print(f'\n{good} checks passed' + (f', {len(bad)} FAILED:\n  ' + '\n  '.join(bad) if bad else ''))
 sys.exit(bool(bad))
