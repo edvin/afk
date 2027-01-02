@@ -1,10 +1,11 @@
 # afk built and tested on everything it runs on. A version (a tag like v0.2.0) ends up as a release with the programs.
 # The branch `try` is for trying things: what fails there shows in the run, but the run doesn't fail, so nobody gets mail.
+# What goes on main was built there first, so main isn't built again.
 name: build
 on:
   workflow_dispatch:
   push:
-    branches: [main, try]
+    branches: [try]
     tags: ["v*"]
     paths-ignore: ["site/**", "*.md", ".github/workflows/pages.yml"]
 permissions: { contents: read }
