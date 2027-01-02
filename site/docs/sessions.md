@@ -51,6 +51,7 @@ afk's own keys come after <kbd>Ctrl</kbd> <kbd>B</kbd>. Press it, let go, then p
 | <kbd>s</kbd> | find a session by typing |
 | <kbd>c</kbd> | a new shell in this folder |
 | <kbd>a</kbd> | [accounts](accounts.md) |
+| <kbd>t</kbd> | [what runs in this session](#see-what-runs-in-it) |
 | <kbd>r</kbd> | rename this session |
 | <kbd>x</kbd> | remove this session (it asks first) |
 | <kbd>d</kbd> | leave; everything carries on |
@@ -63,6 +64,27 @@ If Ctrl+B is in your way, [pick another key](settings.md#the-key).
 ## Scroll and copy
 
 Scroll with the mouse wheel. Drag to select, and the text is copied when you let go. A double click takes a word. If the program in the session uses the mouse itself, hold <kbd>Shift</kbd> to select.
+
+## See what runs in it
+
+An agent leaves dev servers and background commands behind. <kbd>t</kbd> shows everything that runs in the session, each under what started it: how much processor and memory it uses, how long it has been running, and the ports it listens on.
+
+Pick one and press <kbd>Enter</kbd> to end it, with what it started:
+
+- **Stop** asks it to end, so that it can finish what it's doing.
+- **Kill** ends it at once. Use it for one that doesn't stop.
+
+On Windows there's only Kill. The session's own program can't be ended here: [remove the session](#remove) instead.
+
+The same list is in the [browser](browser.md), and from the outside:
+
+```sh
+afk ps checkout
+afk kill 41872
+afk kill 41872 --force
+```
+
+`afk ps` without a name lists what runs in every session. `afk kill` only ends what runs in a session, and never anything else on the machine.
 
 ## When something ends
 

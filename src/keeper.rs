@@ -5,7 +5,7 @@
 //! a type byte, a length (4 bytes, big-endian) and the content. To the keeper: `i` typed input, `r` new size
 //! ("cols rows"). From it: `o` output, `s` status (JSON), `x` the session was removed.
 
-use crate::{accounts, agents, facts, kept, keys, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
+use crate::{accounts, agents, facts, kept, keys, procs, screen::{Screen, Size}, spec::*, sys::{self, Conn, Exit, Group, Launch, Listener, Term}, worktrees};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -566,6 +566,13 @@ fn answer(k: &K, q: &Value) -> Res<Value> {
             // On a login it says so itself, and what was said to the key before this one is no matter.
             if !g.st.trouble.is_empty() && keys::since(&g.spec.kind, g.spec.account.as_deref().unwrap_or("default")).is_none_or(|t| t > g.st.trouble_at) { v["trouble"] = json!("") }
             Ok(v)
+        }
+        "procs" => { let (group, pid) = { let g = lock(k); (g.group.clone(), g.st.pid) }; Ok(json!({ "processes": procs::list(&group, pid) })) }
+        "kill" => {
+            let (group, pid) = { let g = lock(k); (g.group.clone(), g.st.pid) };
+            let p = q["pid"].as_i64().and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1).ok_or("which process?")?;
+            let (said, gone) = procs::stop(&group, pid, p, q["started"].as_u64(), q["force"] == true)?;
+            Ok(json!({ "ok": true, "said": said, "gone": gone }))
         }
         "text" => {
             let mut g = lock(k);

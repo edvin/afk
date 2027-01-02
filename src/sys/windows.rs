@@ -2,14 +2,14 @@
 //! the socket is a Unix one, which Windows has too (Rust's own library doesn't offer it there yet).
 
 use super::{Exit, Launch};
-use crate::spec::{config, home, Res};
+use crate::{procs::Use, spec::{config, home, Res}};
 use std::{
     collections::{BTreeMap, HashMap}, ffi::{c_void, OsStr}, fs::{self, File, OpenOptions}, io::{self, Read, Write}, net::{TcpListener, TcpStream},
     os::windows::{ffi::OsStrExt, io::{AsRawHandle, AsRawSocket, FromRawHandle, FromRawSocket, OwnedHandle}, process::CommandExt},
     path::{Path, PathBuf}, process::{Command, Stdio}, ptr::{null, null_mut}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Once}, time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::*, Networking::WinSock as ws, Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG},
+    NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER}, Foundation::*, Networking::WinSock as ws, Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG},
     System::{Console::*, DataExchange::*, Diagnostics::{Debug::ReadProcessMemory, ToolHelp::*}, JobObjects::*, Memory::*, Pipes::CreatePipe, ProcessStatus::*, RestartManager::*, SystemInformation::GetLocalTime, Threading::*},
     UI::Shell::CommandLineToArgvW,
 };
@@ -698,8 +698,52 @@ fn asked(h: &OwnedHandle, what: i32, b: &mut [usize]) -> bool {
     (unsafe { windows_sys::Wdk::System::Threading::NtQueryInformationProcess(h.as_raw_handle(), what, b.as_mut_ptr().cast(), size_of_val(b) as u32, &mut n) }) >= 0
 }
 
+/// A process is only ever killed here: there's nothing to ask it to end by.
+pub const ASKS: bool = false;
+pub fn end(pids: &[i32], _force: bool) { for &p in pids { if let Some(h) = open(p, PROCESS_TERMINATE) { unsafe { TerminateProcess(h.as_raw_handle(), 130); } } } }
+
+/// The system's own around a program, of no interest to who looks: what stands for a console, one for each.
+pub fn beside(command: &str) -> bool { let c = command.to_lowercase(); c.split_whitespace().next().is_some_and(|f| f.trim_matches('"').ends_with("\\conhost.exe")) }
+
+/// Who started each of these, when, and what it uses. Those that are gone aren't in it.
+pub fn usage(pids: &[i32]) -> Vec<Use> {
+    let by: HashMap<i32, i32> = tree().into_iter().collect();
+    pids.iter().filter_map(|&pid| unsafe {
+        let parent = *by.get(&pid)?;
+        let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        let (mut a, mut b, mut c, mut d) = std::mem::zeroed::<(FILETIME, FILETIME, FILETIME, FILETIME)>();
+        if GetProcessTimes(h.as_raw_handle(), &mut a, &mut b, &mut c, &mut d) == 0 { return None }
+        let n = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        let mut m: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        m.cb = size_of_val(&m) as u32;
+        let memory = if K32GetProcessMemoryInfo(h.as_raw_handle(), (&mut m as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), m.cb) != 0 { m.PrivateUsage as u64 } else { 0 };
+        // Counted in tenths of a microsecond, from 1601.
+        Some(Use { pid, parent, started: (n(&a) / 10_000).saturating_sub(11_644_473_600_000), cpu: Duration::from_nanos((n(&c) + n(&d)) * 100), memory })
+    }).collect()
+}
+
+/// The TCP ports these listen on.
+pub fn ports(pids: &[i32]) -> Vec<(i32, u16)> {
+    let mut v = vec![];
+    // Rows of numbers, after how many there are: an IPv4 one is (state, address, port, …, process), an IPv6 one has its process last.
+    for (family, wide, port, who) in [(ws::AF_INET as u32, 6, 2, 5), (ws::AF_INET6 as u32, 14, 5, 13)] {
+        let mut b = vec![0u32; 1 << 12];
+        for _ in 0..5 {
+            let mut n = size_of_val(&b[..]) as u32;
+            match unsafe { GetExtendedTcpTable(b.as_mut_ptr().cast(), &mut n, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) } {
+                0 => { for r in b[1..].chunks_exact(wide).take(b[0] as usize) { if pids.contains(&(r[who] as i32)) { v.push((r[who] as i32, (r[port] as u16).swap_bytes())) } } break }
+                ERROR_INSUFFICIENT_BUFFER => b = vec![0; n as usize / 4 + 1024],
+                _ => break,
+            }
+        }
+    }
+    v
+}
+
 /// The first few of the arguments it was started with.
-pub fn args(pid: i32) -> Option<Vec<String>> {
+pub fn args(pid: i32) -> Option<Vec<String>> { args_to(pid, 3) }
+pub fn args_all(pid: i32) -> Option<Vec<String>> { args_to(pid, 2000) }
+fn args_to(pid: i32, most: usize) -> Option<Vec<String>> {
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
     let mut b = vec![0usize; 8 << 10];
     // ProcessCommandLineInformation: a UNICODE_STRING with its text after it.
@@ -711,7 +755,7 @@ pub fn args(pid: i32) -> Option<Vec<String>> {
         let mut n = 0;
         let v = CommandLineToArgvW(line.as_ptr(), &mut n);
         if v.is_null() { return None }
-        let out = (0..n.min(3) as usize).map(|i| { let p = *v.add(i); let l = (0..).take_while(|j| *p.add(*j) != 0).count(); String::from_utf16_lossy(std::slice::from_raw_parts(p, l)) }).collect();
+        let out = (0..(n as usize).min(most)).map(|i| { let p = *v.add(i); let l = (0..).take_while(|j| *p.add(*j) != 0).count(); String::from_utf16_lossy(std::slice::from_raw_parts(p, l)) }).collect();
         LocalFree(v.cast());
         Some(out)
     }

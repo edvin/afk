@@ -47,11 +47,14 @@ afk wait nightly --timeout 60 && afk rm nightly
 ```sh
 afk ls --json
 afk info review --json
+afk ps review --json
 afk account --json
 afk wt --json
 ```
 
 Each session has an `id` that never changes, while its name can. Commands take either.
+
+In `afk ps --json`, each session has its `processes`, in the order of a tree: `pid`, `parent`, `depth`, `started` (in milliseconds), `cpu` (percent of one core, just now), `memory` (bytes), `command`, `short` (the same with its program by name only), `cwd`, `ports`, `under` (how many are under it) and `main` (the session's own program).
 
 ## Add an API key
 

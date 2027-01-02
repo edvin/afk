@@ -230,7 +230,7 @@ fn handle(s: TcpStream, tls: Option<&Tls>, key: &str, waiting: Waiting) -> io::R
         }
         match q.path.as_str() {
             "/api/ls" => {
-                let l = client::list().map(|l| json!({ "host": hostname(), "home": home().to_string_lossy(), "linux": sys::LIMITS, "accounts": { "claude": crate::accounts::names("claude")[1..], "codex": crate::accounts::names("codex")[1..] }, "sessions": l })).unwrap_or_else(|e| json!({ "error": e }));
+                let l = client::list().map(|l| json!({ "host": hostname(), "home": home().to_string_lossy(), "linux": sys::LIMITS, "asks": sys::ASKS, "accounts": { "claude": crate::accounts::names("claude")[1..], "codex": crate::accounts::names("codex")[1..] }, "sessions": l })).unwrap_or_else(|e| json!({ "error": e }));
                 reply(&mut r, "200 OK", "application/json", "Cache-Control: no-store\r\n", l.to_string().as_bytes())?
             }
             "/api/accounts" => {
@@ -262,6 +262,8 @@ fn act(path: &str, b: &Value) -> Res<Value> {
             client::remove(&n)?;
             Ok(json!({ "ok": true, "said": if b["worktrees"] == true { crate::clear(&w) } else { vec![] } }))
         }
+        "/api/ps" => client::procs(&s("name").ok_or("which?")?).map(|p| json!({ "processes": p })),
+        "/api/kill" => client::kill_in(&s("name").ok_or("which?")?, b["pid"].as_i64().and_then(|p| i32::try_from(p).ok()).ok_or("which process?")?, b["started"].as_u64(), b["force"] == true).map(|(said, gone)| json!({ "ok": true, "said": said, "gone": gone })),
         "/api/of" => Ok(json!({ "worktrees": crate::worktrees_of(&s("name").ok_or("which?")?) })),
         "/api/resume" | "/api/shell" => client::ask(&s("name").ok_or("which?")?, json!({ "op": &path[5..] })),
         "/api/move" => {

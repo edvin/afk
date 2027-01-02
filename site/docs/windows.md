@@ -34,6 +34,7 @@ Then add `%USERPROFILE%\.local\bin` to your `PATH`. A running `afk.exe` can't be
 - The usual shell is PowerShell 7 if you have it, or else Windows PowerShell. For cmd, put `"shell": "cmd"` in the [settings](settings.md#the-shell).
 - When a session reaches its memory limit, the program is refused more memory, and nothing is stopped.
 - `afk restart` ends the agent at once instead of asking it to quit.
+- `afk kill` ends a process at once, with or without `--force`.
 - `afk boot on` brings sessions back when you log in. With `--serve` the [web page](browser.md#keep-it-running) starts then too, and right away, without a window to keep open. It isn't a Windows service, as those run without your login.
 - Without Developer Mode, an account shares your settings through hard links. A program that replaces a shared file then leaves the account with the old one.
 - In Git Bash's own window, `afk` may not be able to open a session. Use Windows Terminal instead.

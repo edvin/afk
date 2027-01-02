@@ -2,7 +2,7 @@
 //! here as well (as the keeper keeps it) and drawn from that, so switching, scrolling back, selecting and the list of
 //! sessions work the same whatever runs in it.
 
-use crate::{accounts::{self, Account}, client::{self, New}, facts, keys, keeper::{frame, read_frame}, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
+use crate::{accounts::{self, Account}, client::{self, New}, facts, keys, keeper::{frame, read_frame}, procs::Proc, screen::{Screen, Size, RESET}, spec::*, sys::{self, Bell, Conn}};
 use serde_json::json;
 use std::{
     io::{self, BufReader, IsTerminal, Write},
@@ -118,7 +118,12 @@ fn cut(s: &str, n: usize) -> String { let s = &shown(s).replace(['\n', '\t'], " 
 // ---- the view ----
 
 #[derive(PartialEq)]
-enum Mode { Plain, Prefix, Pick { typed: String, at: usize }, Name { typed: String, bad: String }, Accounts { at: usize }, NewAccount { kind: String, typed: String, bad: String, key: bool }, Key { kind: String, name: String, typed: String, bad: String, wait: bool, again: bool }, Account { kind: String, name: String, at: usize, bad: String, wait: bool }, Sure { at: usize }, Help { at: usize } }
+enum Mode { Plain, Prefix, Pick { typed: String, at: usize }, Name { typed: String, bad: String }, Accounts { at: usize }, NewAccount { kind: String, typed: String, bad: String, key: bool }, Key { kind: String, name: String, typed: String, bad: String, wait: bool, again: bool }, Account { kind: String, name: String, at: usize, bad: String, wait: bool }, Sure { at: usize }, Help { at: usize },
+    /// What runs in the session, once that's known, with the one picked; `sure`: what to do with that one is being asked.
+    Procs { list: Option<Vec<Proc>>, at: usize, sure: Option<usize>, said: String, wait: bool } }
+
+/// What can be done with a process.
+const ENDS: &[(&str, &str)] = if sys::ASKS { &[("s", "Stop"), ("k", "Kill"), ("Esc", "Keep")] } else { &[("k", "Kill"), ("Esc", "Keep")] };
 
 /// Said when a move waits, and what Enter does then.
 const NOW: &str = ". Enter again moves it now, which stops that.";
@@ -128,13 +133,14 @@ const NOW: &str = ". Enter again moves it now, which stops that.";
 enum Act { Move(String), All(String, usize), Open(String), New, SignIn }
 
 /// The keys after the first one, and what each does; those with a key can be picked in the list of them.
-const HELP: [(&str, &str, Option<Key>); 13] = [
+const HELP: [(&str, &str, Option<Key>); 14] = [
     ("n  →", "next session", Some(Key::Ch('n'))),
     ("p  ←", "previous session", Some(Key::Ch('p'))),
     ("again", "back to the session before", Some(Key::Nothing)),
     ("s", "find a session by typing", Some(Key::Ch('s'))),
     ("c", "a new shell, in this folder", Some(Key::Ch('c'))),
     ("a", "accounts: who runs on which, move, add", Some(Key::Ch('a'))),
+    ("t", "what runs in this session: look, stop, kill", Some(Key::Ch('t'))),
     ("r", "rename this session", Some(Key::Ch('r'))),
     ("x", "remove this session", Some(Key::Ch('x'))),
     ("d", "leave: everything carries on", Some(Key::Ch('d'))),
@@ -184,12 +190,14 @@ struct View {
     tell: mpsc::Sender<News>,
     wake: Bell,
     accounts: Vec<Account>,
+    /// Which look at its processes counts.
+    looks: u32,
     /// The box saying that it ended was put away.
     aside: bool,
 }
 
 /// What comes in from beside: the sessions as they are now, what's known of the accounts, how a move went.
-enum News { All(Vec<Status>), Accounts(Vec<Account>), Moved(String, Res<Option<String>>), Key(Res<keys::Put>) }
+enum News { All(Vec<Status>), Accounts(Vec<Account>), Moved(String, Res<Option<String>>), Key(Res<keys::Put>), Procs(u32, Res<Vec<Proc>>), Ended(u32, Res<(String, bool)>) }
 
 enum After { Go, Left, Removed(String), Gone }
 
@@ -242,7 +250,7 @@ pub fn open(name: &str, pick: bool) -> Res<()> {
     let keys = sys::Keys::open().map_err(|e| e.to_string())?;
     let mut v = View {
         id: id.clone(), before: None, conn, rd, screen: Screen::new(Size { cols: sz.cols, rows: sz.rows - 1 }, c.theme == "light"), st: Status { id: id.clone(), name, ..Default::default() }, size: sz, all: brief(), mode: Mode::Plain,
-        pasting: false, held: vec![], drawn: vec![], modes: String::new(), spots: vec![], first_tab: 0, theme, key: c.key.chars().next().unwrap_or('b').to_ascii_lowercase(), note: None, down: None, clicks: (Instant::now(), 0, 0, 0), news, tell, wake, end_at: 0, accounts: vec![], aside: false,
+        pasting: false, held: vec![], drawn: vec![], modes: String::new(), spots: vec![], first_tab: 0, theme, key: c.key.chars().next().unwrap_or('b').to_ascii_lowercase(), note: None, down: None, clicks: (Instant::now(), 0, 0, 0), news, tell, wake, end_at: 0, accounts: vec![], looks: 0, aside: false,
     };
     if let Some(s) = v.all.iter().find(|s| s.id == id) { v.st = s.clone() }
     v.now(&id);
@@ -295,6 +303,28 @@ impl View {
                     dirty = true;
                     match n {
                         News::All(l) => self.all = l,
+                        News::Procs(n, r) if n == self.looks => if let Mode::Procs { list, at, sure, said, .. } = &mut self.mode {
+                            match r {
+                                Ok(l) => {
+                                    // The one picked stays so wherever it is now; asked about and gone, there's nothing to ask.
+                                    let had = list.as_ref().and_then(|o| o.get(*at)).map(|p| p.pid);
+                                    let now = l.iter().position(|p| Some(p.pid) == had);
+                                    if now.is_none() { *sure = None }
+                                    *at = now.unwrap_or((*at).min(l.len().saturating_sub(1)));
+                                    *list = Some(l);
+                                }
+                                Err(e) => { *said = e; list.get_or_insert_default(); }
+                            }
+                            self.look_procs(1500);
+                        },
+                        News::Ended(n, r) if n == self.looks => {
+                            if let Mode::Procs { said, wait, .. } = &mut self.mode {
+                                *wait = false;
+                                *said = match r { Ok((t, true)) => format!("{t}."), Ok((t, false)) => format!("{t}. Kill ends it at once."), Err(e) => format!("{e}.") };
+                            }
+                            self.look_again();
+                        }
+                        News::Procs(..) | News::Ended(..) => {}
                         News::Accounts(l) => for a in l { if let Some(x) = self.accounts.iter_mut().find(|x| (&x.kind, &x.name) == (&a.kind, &a.name)) { *x = a } },
                         News::Key(r) => match (&mut self.mode, r) {
                             (Mode::Key { wait: true, .. }, Ok(p)) => {
@@ -375,6 +405,14 @@ impl View {
         if !one.is_empty() { return one }
         accounts::KINDS.into_iter().filter(|k| self.accounts.iter().any(|a| a.kind == *k)).collect()
     }
+
+    /// Ask what runs in the session, in a while.
+    fn look_procs(&self, after: u64) {
+        let (tell, wake, id, n) = (self.tell.clone(), self.wake.clone(), self.id.clone(), self.looks);
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(after)); let _ = tell.send(News::Procs(n, client::procs(&id))); wake.ring(); });
+    }
+    /// At once; what was asked before no longer counts.
+    fn look_again(&mut self) { self.looks += 1; self.look_procs(0) }
 
     fn look_accounts(&mut self) {
         if matches!(self.st.kind.as_str(), "kimi") { return self.say("Kimi has no accounts here".into()) }
@@ -548,6 +586,34 @@ impl View {
                     std::thread::spawn(move || client::remove(&n));
                 }
             }
+            Mode::Procs { list, at, sure, mut said, mut wait } => {
+                let n = list.as_ref().map_or(0, Vec::len);
+                let it = list.as_ref().and_then(|l| l.get(at)).cloned();
+                if let Some(i) = sure {
+                    let pick = match k { Key::Ch('s') if sys::ASKS => 0, Key::Ch('k') => ENDS.len() - 2, Key::Enter => i, Key::Esc | Key::Ctrl('c') | Key::Ch('q' | 'n') => ENDS.len() - 1, _ => { let to = moved(k, i, ENDS.len()).unwrap_or(i); self.mode = Mode::Procs { list, at, sure: Some(to), said, wait }; return Ok(After::Go) } };
+                    if let Some(p) = it.filter(|_| pick + 1 < ENDS.len()) {
+                        let force = ENDS[pick].0 == "k";
+                        (wait, said) = (true, format!("{} {}…", if force { "Killing" } else { "Stopping" }, cut(&p.short, 50)));
+                        let (tell, wake, id, n) = (self.tell.clone(), self.wake.clone(), self.id.clone(), self.looks);
+                        std::thread::spawn(move || { let _ = tell.send(News::Ended(n, client::kill_in(&id, p.pid, Some(p.started), force))); wake.ring(); });
+                    }
+                    self.mode = Mode::Procs { list, at, sure: None, said, wait };
+                    return Ok(After::Go);
+                }
+                let mut sure = None;
+                match k {
+                    Key::Esc | Key::Ctrl('c') | Key::Ch('q') => return Ok(After::Go),
+                    Key::Enter | Key::Ch('x') if !wait => match it {
+                        Some(p) if p.main => said = format!("That's the session's own program: Ctrl+{} x removes the session.", self.key.to_ascii_uppercase()),
+                        Some(_) => { sure = Some(0); said.clear() }
+                        None => {}
+                    },
+                    _ => {}
+                }
+                let to = moved(k, at, n).unwrap_or(at);
+                if to != at && !wait { said.clear() }
+                self.mode = Mode::Procs { list, at: to, sure, said, wait };
+            }
             Mode::Pick { mut typed, mut at } => {
                 let f = self.found(&typed);
                 match k {
@@ -657,6 +723,7 @@ impl View {
                 }
                 Key::Ch('d') | Key::Ctrl('d') => return Ok(After::Left),
                 Key::Ch('a') | Key::Ctrl('a') => self.look_accounts(),
+                Key::Ch('t') | Key::Ctrl('t') => if self.st.state == "ended" { self.say("Nothing runs in it: it has ended".into()) } else { self.mode = Mode::Procs { list: None, at: 0, sure: None, said: String::new(), wait: false }; self.look_again() },
                 Key::Ch('r' | ',' | '$') | Key::Ctrl('r') => self.mode = Mode::Name { typed: self.name(), bad: String::new() },
                 Key::Ch('x' | '&') if self.st.state == "ended" => { let n = self.id.clone(); std::thread::spawn(move || client::remove(&n)); }
                 Key::Ch('x' | '&') => self.mode = Mode::Sure { at: 0 },
@@ -750,7 +817,7 @@ impl View {
         let up = self.screen.scrolled();
         let left = match (&self.mode, &self.note) {
             (_, Some((n, _))) => pill(t, t.yellow, ico("\u{f05a}", "i"), &cut(n, w.saturating_sub(10)), t.tab),
-            (Mode::Prefix, _) => pill(t, t.red, ico("\u{e795}", ">"), "n p 0-9 s c a r d x ?", t.tab),
+            (Mode::Prefix, _) => pill(t, t.red, ico("\u{e795}", ">"), "n p 0-9 s c a t r d x ?", t.tab),
             _ if up > 0 => pill(t, t.yellow, ico("\u{f062}", "^"), &format!("{up}"), t.tab),
             _ => pill(t, t.green, ico("\u{e795}", ">"), "afk", t.tab),
         };
@@ -802,7 +869,7 @@ impl View {
         let t = &self.theme;
         let (w, h) = (self.size.cols as usize, rows.len());
         let mut lines: Vec<(String, usize)> = vec![];
-        let wide = match self.mode { Mode::Pick { .. } | Mode::Accounts { .. } | Mode::Account { .. } => 84, Mode::Help { .. } => 66, _ => 60 }.min(w.saturating_sub(6));
+        let wide = match self.mode { Mode::Pick { .. } | Mode::Accounts { .. } | Mode::Account { .. } => 84, Mode::Procs { .. } => 104, Mode::Help { .. } => 66, _ => 60 }.min(w.saturating_sub(6));
         let c = |s: &str| format!("\x1b[38;2;{s}m");
         match &self.mode {
             Mode::Pick { typed, at } => {
@@ -827,6 +894,44 @@ impl View {
                     lines.push((if i == *at { format!("\x1b[48;2;{}m{line}", t.on) } else { line }, 53 + d.chars().count()));
                 }
                 if f.is_empty() { lines.push((format!("{}No session like that", c(t.dim)), 20)) }
+            }
+            Mode::Procs { list: None, .. } => lines.push((format!("{}Looking…", c(t.dim)), 8)),
+            Mode::Procs { list: Some(l), at, sure, said, .. } => {
+                let room = h.saturating_sub(12).max(2);
+                let top = (at + 1).saturating_sub(room);
+                let long = wide.saturating_sub(21);
+                let head = format!("{:<long$}{:>5}{:>8}{:>6}", "", "cpu", "memory", "up");
+                lines.push((format!("{}{head}", c(t.dim)), long + 19));
+                for (i, p) in l.iter().enumerate().skip(top).take(room) {
+                    let ports = p.ports.iter().map(|n| format!(" :{n}")).collect::<String>();
+                    let ports = cut(&ports, 24);
+                    let deep = "  ".repeat(p.depth.min(8));
+                    let name = cut(&p.short, long.saturating_sub(deep.len() + ports.chars().count() + 2));
+                    let pad = " ".repeat(long.saturating_sub(deep.len() + name.chars().count() + ports.chars().count()));
+                    let busy = if p.cpu >= 50.0 { t.yellow } else if p.cpu >= 1.0 { t.text } else { t.dim };
+                    let line = format!("{deep}{}{name}{}{ports}{pad}{}{:>4.0}%{}{:>8}{:>6}", c(if i == *at { t.mauve } else { t.text }), c(t.green), c(busy), p.cpu, c(t.dim), crate::mem(p.memory), crate::ago(p.started / 1000));
+                    lines.push(row(t, wide, i == *at, line, long + 19));
+                }
+                if l.is_empty() && said.is_empty() { lines.push((format!("{}Nothing runs in it.", c(t.dim)), 19)) }
+                lines.push((String::new(), 0));
+                if let Some(p) = l.get(*at) {
+                    // The whole of it, as far as a few lines go, and where it is.
+                    let w = wrap(&format!("{} {}", p.pid, p.command), wide);
+                    for x in w.iter().take(3) { lines.push((format!("{}{x}", c(t.text)), x.chars().count())) }
+                    let hm = home().to_string_lossy().to_string();
+                    let d = cut(&p.cwd.strip_prefix(&hm).map(|r| format!("~{r}")).unwrap_or(p.cwd.clone()), wide.saturating_sub(4));
+                    if !d.is_empty() { lines.push((format!("{}in {d}", c(t.dim)), 3 + d.chars().count())) }
+                    lines.push((String::new(), 0));
+                }
+                if let (Some(s), Some(p)) = (sure, l.get(*at)) {
+                    let ask = format!("End it{}?{}", match p.under { 0 => String::new(), 1 => ", and the one under it".into(), n => format!(", and the {n} under it") }, if sys::ASKS { " Stop asks it to, Kill does it at once." } else { "" });
+                    for x in wrap(&ask, wide) { let n = x.chars().count(); lines.push((format!("{}{x}", c(t.text)), n)) }
+                    lines.push((String::new(), 0));
+                    lines.push(choices(t, wide, *s, &ENDS.iter().map(|(k, w)| (*k, *w, match *w { "Stop" => t.yellow, "Kill" => t.red, _ => t.num })).collect::<Vec<_>>()));
+                } else {
+                    let (say, colour) = if said.is_empty() { (if sys::ASKS { "Enter stops or kills the one picked. Esc closes." } else { "Enter kills the one picked. Esc closes." }, t.dim) } else { (said.as_str(), t.yellow) };
+                    for x in wrap(say, wide) { let n = x.chars().count(); lines.push((format!("{}{x}", c(colour)), n)) }
+                }
             }
             Mode::Accounts { at } => {
                 let agent = accounts::KINDS.contains(&self.st.kind.as_str());
@@ -947,11 +1052,11 @@ impl View {
             }
             _ => return,
         }
-        let title = match &self.mode { Mode::Help { .. } => format!(" After Ctrl+{}{} ", self.key.to_ascii_uppercase(), if self.key == ']' { " (Ctrl+Å)" } else { "" }), Mode::Name { .. } => format!(" Rename {} ", self.name()), Mode::Account { kind, name, .. } => format!(" {} {name} ", accounts::title(kind)), Mode::Sure { .. } => format!(" Remove {}? ", self.name()), Mode::Accounts { .. } => " Accounts ".into(), Mode::NewAccount { kind, .. } => format!(" New {} account ", accounts::title(kind)), Mode::Key { kind, name, .. } => format!(" {} API key{}{name} ", accounts::title(kind), if name.is_empty() { "" } else { " · " }), Mode::Pick { .. } => " Sessions ".into(), _ => format!(" {} ", self.name()) };
+        let title = match &self.mode { Mode::Help { .. } => format!(" After Ctrl+{}{} ", self.key.to_ascii_uppercase(), if self.key == ']' { " (Ctrl+Å)" } else { "" }), Mode::Name { .. } => format!(" Rename {} ", self.name()), Mode::Account { kind, name, .. } => format!(" {} {name} ", accounts::title(kind)), Mode::Sure { .. } => format!(" Remove {}? ", self.name()), Mode::Procs { .. } => format!(" Running in {} ", self.name()), Mode::Accounts { .. } => " Accounts ".into(), Mode::NewAccount { kind, .. } => format!(" New {} account ", accounts::title(kind)), Mode::Key { kind, name, .. } => format!(" {} API key{}{name} ", accounts::title(kind), if name.is_empty() { "" } else { " · " }), Mode::Pick { .. } => " Sessions ".into(), _ => format!(" {} ", self.name()) };
         let bg = format!("\x1b[0;48;2;{}m", t.base);
         let x = (w - wide - 4) / 2;
         // Room above and below in the small ones.
-        let small = !matches!(self.mode, Mode::Pick { .. } | Mode::Help { .. } | Mode::Accounts { .. } | Mode::Account { .. });
+        let small = !matches!(self.mode, Mode::Pick { .. } | Mode::Help { .. } | Mode::Accounts { .. } | Mode::Account { .. } | Mode::Procs { .. });
         if small { lines.insert(0, (String::new(), 0)); lines.push((String::new(), 0)) }
         let y = h.saturating_sub(lines.len() + 2) / if small { 2 } else { 3 };
         let edge = c(match self.mode { Mode::Sure { .. } => t.red, Mode::Plain | Mode::Prefix => if self.st.code == Some(0) { t.num } else { t.yellow }, _ => t.mauve });

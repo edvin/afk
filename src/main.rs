@@ -5,6 +5,7 @@ mod facts;
 mod keeper;
 mod kept;
 mod keys;
+mod procs;
 mod screen;
 mod serve;
 mod spec;
@@ -39,6 +40,9 @@ afk: named terminal sessions for shells and agents. Each keeps running when you 
   afk a <name>                             open one; Ctrl+B then d leaves it running, then ? shows the other keys
   afk ls [--json]                          what's here
   afk info <name> [--json]                 all about one: an agent's model, context, turns and tokens too
+  afk ps [name]... [--json]                what runs in them: each process with its time, processor, memory and ports
+  afk kill <process>...                    end one of those by its number, with what it started: asked to, or with
+                                          --force at once
   afk rm <name>...                         end it and everything it started, at once
                                           (an agent's helpers, the sessions it started, too)
       --worktrees        and its git worktrees, those that hold nothing of their own
@@ -190,6 +194,18 @@ fn run(a: &[String]) -> Res<()> {
             let bad: Vec<String> = hs.into_iter().filter_map(|h| h.join().unwrap_or(Err("failed".into())).err()).collect();
             if trees { for l in clear(&left) { println!("{l}") } }
             else { for t in &left { println!("Its worktree stays: {} ({}). `afk wt rm {}` removes it.", t.path, holds(t), t.path) } }
+            if bad.is_empty() { Ok(()) } else { Err(bad.join("\nafk: ")) }
+        }
+        "ps" => { let j = o.flag(&["--json"]); ps(o.done(usize::MAX)?, j) }
+        "kill" => {
+            let force = o.flag(&["--force"]);
+            let w = o.done(usize::MAX)?;
+            if w.is_empty() { return Err("Which process? `afk ps` lists them.".into()) }
+            let mut bad = vec![];
+            for x in w {
+                let Ok(p) = x.parse::<i32>() else { bad.push(format!("{x} isn't the number of a process: `afk ps` lists them, and `afk rm` ends a session")); continue };
+                match client::kill(p, force) { Ok((said, true)) => println!("{said}"), Ok((said, false)) => bad.push(format!("{said} (--force kills it)")), Err(e) => bad.push(e) }
+            }
             if bad.is_empty() { Ok(()) } else { Err(bad.join("\nafk: ")) }
         }
         "resume" | "shell" | "restart" => {
@@ -351,6 +367,30 @@ fn wt(size: bool, as_json: bool) -> Res<()> {
     Ok(())
 }
 
+fn ps(names: Vec<String>, as_json: bool) -> Res<()> {
+    let some = !names.is_empty();
+    let which: Vec<(String, String, String)> = if some { names.iter().map(|n| load(n).map(|s| (s.id, s.name, s.kind))).collect::<Res<_>>()? } else { client::list_brief()?.into_iter().filter(|s| s.pid.is_some()).map(|s| (s.id, s.name, s.kind)).collect() };
+    let hs: Vec<_> = which.into_iter().map(|(id, name, kind)| std::thread::spawn(move || { let p = client::procs(&id); (id, name, kind, p) })).collect();
+    let (mut all, mut bad) = (vec![], vec![]);
+    for (id, name, kind, p) in hs.into_iter().filter_map(|h| h.join().ok()) { match p { Ok(p) => all.push((id, name, kind, p)), Err(e) => bad.push(format!("{name}: {e}")) } }
+    if as_json { println!("{}", serde_json::to_string_pretty(&all.iter().map(|(id, name, kind, p)| json!({ "id": id, "name": name, "kind": kind, "processes": p })).collect::<Vec<_>>()).unwrap()) }
+    else {
+        let mut rows = vec![["SESSION", "PID", "UP", "CPU", "MEMORY", "PORTS", "COMMAND"].map(String::from)];
+        for (_, name, _, l) in &all {
+            for (i, p) in l.iter().enumerate() {
+                let c: String = p.short.chars().take(120).collect();
+                rows.push([if i == 0 { name.clone() } else { String::new() }, p.pid.to_string(), ago(p.started / 1000), format!("{:.0}%", p.cpu), mem(p.memory), p.ports.iter().map(|n| format!(":{n}")).collect::<Vec<_>>().join(" "), format!("{}{c}", "  ".repeat(p.depth))]);
+            }
+        }
+        if rows.len() > 1 { table(&rows) } else if bad.is_empty() { println!("Nothing runs in {}.", if some { "it" } else { "any session here" }) }
+    }
+    // Asked for all of them, those that can't be read are only told of.
+    if !some { for b in &bad { eprintln!("afk: {b}") } }
+    if bad.is_empty() || !some { Ok(()) } else { Err(bad.join("\nafk: ")) }
+}
+
+pub fn mem(b: u64) -> String { if b >= 1 << 30 { format!("{:.1}G", b as f64 / (1u64 << 30) as f64) } else { format!("{}M", b >> 20) } }
+
 fn wait_for(name: &str, minutes: u64) -> Res<()> {
     let start = std::time::Instant::now();
     let mut told = false;
@@ -377,7 +417,7 @@ pub fn table<const N: usize>(rows: &[[String; N]]) {
     for r in &rows { println!("{}", r.iter().enumerate().map(|(i, c)| format!("{c:<n$}", n = w[i])).collect::<Vec<_>>().join("  ").trim_end()) }
 }
 
-fn ago(t: u64) -> String {
+pub fn ago(t: u64) -> String {
     let s = now().saturating_sub(t);
     match s { 0..=59 => format!("{s}s"), 60..=3599 => format!("{}m", s / 60), 3600..=86399 => format!("{}h", s / 3600), _ => format!("{}d", s / 86400) }
 }

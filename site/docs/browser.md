@@ -1,6 +1,6 @@
 # In the browser
 
-`afk serve` puts your sessions on a web page. They're the real terminals, live, and you can type in them, start agents, and move them between accounts.
+`afk serve` puts your sessions on a web page. They're the real terminals, live, and you can type in them, start agents, see what [runs in a session](sessions.md#see-what-runs-in-it) and stop it, and move them between accounts.
 
 ![afk in a desktop browser: the sessions on the left, a live terminal on the right.](web)
 

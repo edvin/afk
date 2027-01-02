@@ -40,6 +40,7 @@ const model = (m) => (m?.startsWith("claude-") ? m.slice(7).replace(/-\d{8}$/, "
 const since = (ms) => { const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? "" : m < 60 ? " " + m + " min" : " " + Math.floor(m / 60) + " h"; };
 // What an agent is at; or, when its last answer was that its key is no good, that.
 const at = (s) => ({ busy: "working", waiting: "needs you" }[s.turn] || (s.state === "running" && s.trouble) || "");
+const up = (ms) => { const s = Math.max(0, Math.floor((Date.now() - ms) / 1000)); return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + " d"; };
 const day = (t) => { const d = Math.floor((Date.now() / 1000 - t) / 86400); return d < 1 ? "today" : d < 2 ? "yesterday" : d < 60 ? d + " days ago" : new Date(t * 1000).toLocaleDateString(); };
 const kinds = { claude: "Claude Code", codex: "Codex", kimi: "Kimi", shell: "Shell", command: "Command" };
 const say = (t) => { $("#say").hidden = !t; $("#say").textContent = t || ""; };
@@ -93,6 +94,7 @@ function bar(s) {
   $("#full").title = `${count(now.context || 0)} tokens in its context${now.window ? " of " + count(now.window) : ""}${now.effort ? ", " + now.effort + " effort" : ""}`;
   $("#full").className = f >= 85 ? "st crash" : f >= 70 ? "st waiting" : "st";
   $("#resume").hidden = $("#shell").hidden = !over;
+  $("#procs").hidden = over || s.state === "lost";
   $("#resume").textContent = s.kind === "claude" || s.kind === "codex" ? "Resume" : "Start again";
 }
 async function load() {
@@ -387,6 +389,50 @@ async function look() {
 $("#accts").onclick = $("#acct").onclick = () => { $("#ac").showModal(); accounts(); look().catch((e) => acErr(e.message)); };
 $("#acx").onclick = () => $("#ac").close();
 $("#acnew").onsubmit = (e) => { e.preventDefault(); const n = e.target.elements; signIn(n.kind.value, n.account.value).then(() => { n.account.value = ""; }, (x) => acErr(x.message)); };
+
+// What runs in the session, asked again while it's looked at; stopping one, or killing it.
+let looking = 0;
+const psSay = (t, bad) => { const e = $("#ps .err"); e.hidden = !t; e.textContent = t || ""; e.style.color = bad ? "" : "var(--soft)"; };
+function procs(of, l) {
+  const box = $("#ps ul"), had = document.activeElement?.dataset?.end, head = el("li", null, "head"), s = info.sessions.find((x) => x.id === of);
+  head.append(el("div", "Command"), ...["CPU", "Memory", "Up"].map((t) => el("span", t, "n")), el("span"));
+  box.replaceChildren(...(l.length ? [head] : []), ...l.map((p) => {
+    const li = el("li"), what = el("div"), c = el("code", p.short || p.command || "?"), sm = el("small", p.pid + (p.main ? " · the session's own program" : "")), act = el("span", null, "do");
+    li.style.setProperty("--d", Math.min(p.depth, innerWidth < 700 ? 4 : 10));
+    c.title = p.command;
+    if (p.ports.length) sm.append(" · ", el("b", p.ports.map((n) => ":" + n).join(" ")));
+    if (p.cwd && p.cwd !== (s?.cwds?.[0] || s?.cwd)) sm.append(" · " + short(p.cwd));
+    what.append(c, sm);
+    const under = p.under ? (p.under === 1 ? " and the one under it" : " and the " + p.under + " under it") : "";
+    for (const force of p.main ? [] : info.asks === false ? [true] : [false, true]) {
+      const b = el("button", force ? "Kill" : "Stop", force ? "bad" : "");
+      b.dataset.end = p.pid + (force ? "k" : "s");
+      b.title = (force ? "End it at once" : "Ask it to end") + (under ? "," + under : "");
+      b.onclick = async () => {
+        if ((force || under) && !confirm((force ? "Kill " : "Stop ") + (p.short || p.pid).slice(0, 80) + under + "?" + (force ? " What it hasn't saved is lost." : ""))) return;
+        for (const x of act.children) x.disabled = true;
+        psSay((force ? "Killing " : "Stopping ") + (p.short || p.pid).slice(0, 80) + "…");
+        try { const r = await api("kill", { name: of, pid: p.pid, started: p.started, force }); psSay(r.said + "." + (r.gone ? "" : " Kill ends it at once."), !r.gone); } catch (e) { psSay(e.message, true); }
+        lookProcs(of);
+      };
+      act.append(b);
+    }
+    li.append(what, el("span", Math.round(p.cpu) + "%", "n" + (p.cpu >= 50 ? " hot" : "")), el("span", gb(p.memory), "n"), el("span", up(p.started), "n"), act);
+    return li;
+  }));
+  if (!l.length) box.append(el("li", "Nothing runs in it.", "none"));
+  if (had) box.querySelector(`[data-end="${had}"]`)?.focus();
+}
+async function lookProcs(of) {
+  const turn = ++looking;
+  while (turn === looking && $("#ps").open) {
+    try { const l = (await api("ps", { name: of })).processes; if (turn !== looking) return; procs(of, l); } catch (e) { if (turn !== looking) return; if (!$("#ps li:not(.none)")) $("#ps ul").replaceChildren(); psSay(e.message, true); }
+    await new Promise((d) => setTimeout(d, document.hidden ? 5000 : 2000));
+  }
+}
+$("#procs").onclick = () => { psSay(""); $("#ps h2").textContent = "Running in " + (info.sessions.find((x) => x.id === open)?.name ?? ""); $("#ps ul").replaceChildren(el("li", "Looking…", "none")); $("#ps").showModal(); lookProcs(open); };
+$("#psx").onclick = () => $("#ps").close();
+$("#ps").onclose = () => { looking++; term?.focus(); };
 
 async function trees() {
   const box = $("#wt ul"), err = $("#wt .err");

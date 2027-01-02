@@ -295,6 +295,21 @@ echo "on $(basename "$C") $how $id $K"; was=$C; while :; do n=$(readlink -f "${C
     check('worktrees of a repo without a checkout can be seen, made and removed','bare/one' in afk('wt') and afk('wt','rm',X+'/one').startswith('removed') and afk('new','shell','bc','--worktree','-C',X)=='bc' and 'Removed' in afk('rm','bc','--worktrees')); afk('rm','ba')
     # programs by their place, jobs left behind, odd surroundings
     open(D+'/run.sh','w').write('#!/bin/sh\necho by-place; sleep 50\n'); os.chmod(D+'/run.sh',0o755); afk('run','rel','-C',D,'--','./run.sh'); check('a program is found from the session\'s folder',until(lambda:'by-place' in afk('screen','rel'))); afk('rm','rel')
+    # what runs in a session, and ending some of it
+    open(D+'/w.sh','w').write(f"""{sys.executable} -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); open("{D}/port","w").write(str(s.getsockname()[1])); time.sleep(5001)' &
+(sh -c 'sleep 5002; true' up; true) &
+sh -c 'trap : TERM; while :; do sleep 1; done' stays &
+while :; do :; done &
+wait
+""")
+    over=lambda p:subprocess.run(['ps','-o','stat=','-p',str(p)],capture_output=True,text=True).stdout.strip()[:1] in('','Z')
+    afk('run','ps1','-C',D,'--','sh',D+'/w.sh'); pl=lambda:json.loads(afk('ps','ps1','--json'))[0]['processes']; fi=lambda t:next((p for p in pl() if t in p['command'] and not p['main']),None)
+    until(lambda:os.path.exists(D+'/port') and fi('sleep 5002')); time.sleep(.3); l=pl(); m=l[0]; srv=fi('5001')
+    check('what runs in a session is listed, its own program first',m['main'] and m['pid']==st('ps1')['pid'] and m['parent'] is None and m['under']==len(l)-1 and m['short'].startswith('sh ')); check('each under the one that started it',all(p['parent'] in [x['pid'] for x in l[:i]] and p['depth']>0 for i,p in enumerate(l) if i))
+    check('with its port, folder, memory and time',srv['ports']==[int(open(D+'/port').read())] and os.path.realpath(srv['cwd'])==os.path.realpath(D) and srv['memory']>1<<20 and abs(srv['started']/1000-time.time())<30); check('and what it does to the processor',max(p['cpu'] for p in l)>40 and srv['cpu']<20)
+    check('one is stopped by its number','Stopped' in afk('kill',str(srv['pid'])) and over(srv['pid'])); u=fi('sleep 5002; true'); k=[p['pid'] for p in pl() if p['parent']==u['pid']]; check('with what it started','and the one under it' in afk('kill',str(u['pid'])) and k and over(k[0]))
+    s=fi('trap'); check('one that takes no notice is told of','still running' in afk('kill',str(s['pid']),ok=False) and not over(s['pid'])); check('and killed when that is asked','Killed' in afk('kill',str(s['pid']),'--force') and over(s['pid']))
+    check('the session\'s own program isn\'t',"own program" in afk('kill',str(m['pid']),ok=False) and not over(m['pid'])); check('nor anything outside','isn\'t a process in a session' in afk('kill',str(os.getpid()),'--force',ok=False)); afk('rm','ps1')
     afk('new','shell','bg','-C','/tmp'); time.sleep(.6); afk('send','bg',f'nohup sleep 12 >/dev/null 2>&1 & disown; echo $! > {D}/bgpid','--enter'); until(lambda:os.path.exists(D+'/bgpid') and open(D+'/bgpid').read().strip()); bp=int(open(D+'/bgpid').read()); afk('send','bg','exit','--enter')
     check('what a shell leaves running is not ended by leaving it',until(lambda:'sleep still running' in ((st('bg') or {}).get('why') or ''),10) and not os.kill(bp,0)); check('and the session goes when that is done',until(lambda:st('bg') is None,22))
     r=subprocess.run(f'{BIN} help | head -1',shell=True,capture_output=True,text=True); check('a reader may stop early','panicked' not in r.stderr); r=subprocess.run([BIN,'ls'],env={**os.environ,'ODD':b'\xff'.decode('utf8','surrogateescape')},capture_output=True,text=True); check('odd surroundings are no trouble',r.returncode==0)

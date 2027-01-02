@@ -52,6 +52,10 @@ dialog label{display:grid;grid-template-columns:6rem 1fr;align-items:center;marg
 dialog label.check{display:flex;padding-left:6.5rem}
 dialog label.top{align-items:start}textarea{font:inherit;color:inherit;resize:vertical}
 dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem;border:1px solid var(--line);border-radius:8px;background:var(--raise)}
+#ps{width:min(58rem,calc(100vw - 2rem))}#ps ul{list-style:none;margin:0;padding:0;max-height:64dvh;overflow:auto}#ps .err{margin:-.3rem 0 .7rem}#ps h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ps li{display:grid;grid-template-columns:minmax(0,1fr) 3.6rem 4.8rem 3.6rem 7.6rem;gap:.1rem .7rem;align-items:center;padding:.45rem 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}#ps li.head{border:0;padding:0 0 .2rem;color:var(--soft);font-size:.82rem}
+#ps li>div{min-width:0;padding-left:calc(var(--d,0)*1.1rem)}#ps code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.86rem}#ps small{display:block;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#ps small b{color:var(--good);font-weight:600}
+#ps .n{text-align:right;color:var(--soft)}#ps .n.hot{color:var(--warn);font-weight:600}#ps .do{display:flex;gap:.35rem;justify-content:flex-end}#ps .do button{padding:.2rem .55rem;font-size:.85rem}#ps .none{display:block}
 #ac{width:min(46rem,calc(100vw - 2rem))}#ac .cards{display:grid;grid-template-columns:minmax(0,1fr);gap:.7rem;max-height:62dvh;overflow:auto}
 .card>*{min-width:0}.on select{max-width:9rem}.card{grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:12px;background:var(--raise);padding:.8rem .9rem;display:grid;gap:.6rem}
 .card header{display:flex;align-items:center;gap:.7rem;min-width:0}.card header div{min-width:0;flex:1}.card header b,.card header small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card small{color:var(--soft)}
@@ -62,7 +66,7 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
 .secret{-webkit-text-security:disc;font-family:ui-monospace,monospace}#ky p{margin:0 0 .9rem}#ky .how{color:var(--soft)}#ky label{display:block;margin-bottom:.35rem}#ky .done{margin:.8rem 0 0}.card small.no{color:var(--bad)}
 #acnew{display:flex;gap:.5rem;margin-top:.9rem;flex-wrap:wrap}#acnew input{flex:1 1 10rem;width:auto}#acnew select{width:auto}
 .end{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}.err{color:var(--bad);margin:.5rem 0 0}
-@media (max-width:700px){.card header{flex-wrap:wrap}.card header div{flex:1 1 calc(100% - 3rem)}body{grid-template-columns:1fr}body.open nav{display:none}body:not(.open) main{display:none}#back{display:block}#bar{padding-left:.7rem}#info{display:none}#bar{flex-wrap:wrap}#bar h2{flex:1 1 9rem;overflow:hidden;text-overflow:ellipsis}#list button{padding:.7rem .5rem}}
+@media (max-width:700px){#ps li{grid-template-columns:1fr 1fr 1fr auto}#ps li.head{display:none}#ps li>div:first-child{grid-column:1/-1}#ps .n{text-align:left}.card header{flex-wrap:wrap}.card header div{flex:1 1 calc(100% - 3rem)}body{grid-template-columns:1fr}body.open nav{display:none}body:not(.open) main{display:none}#back{display:block}#bar{padding-left:.7rem}#info{display:none}#bar{flex-wrap:wrap}#bar h2{flex:1 1 9rem;overflow:hidden;text-overflow:ellipsis}#list button{padding:.7rem .5rem}}
 </style>
 </head>
 <body>
@@ -70,7 +74,7 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
 <nav aria-label="Sessions"><header><h1 id="host">afk</h1><button class="main" id="add">New</button></header><div id="list"></div><footer><button id="accts">Accounts</button><button id="trees">Worktrees</button></footer></nav>
 <main>
   <div id="bar" hidden><button id="back">Back</button><h2 id="name"></h2><button class="pill" id="acct" title="The account it runs on: move it to another" hidden></button><span id="full" hidden></span><span id="info"></span>
-    <button id="resume" hidden>Resume</button><button id="shell" hidden>Shell here</button><button id="rm" class="bad">Remove</button></div>
+    <button id="resume" hidden>Resume</button><button id="shell" hidden>Shell here</button><button id="procs" title="What runs in this session">Processes</button><button id="rm" class="bad">Remove</button></div>
   <div id="say" role="status" hidden></div>
   <div id="term" hidden></div>
   <div id="empty">Pick a session, or start one.<br><button class="main" id="add2">New session</button></div>
@@ -89,6 +93,7 @@ dialog input:not([type=checkbox]),select,textarea{width:100%;padding:.4rem .5rem
   <div class="end"><button type="button" id="cancel">Cancel</button><button class="main" id="go">Start</button></div>
 </form></dialog>
 <dialog id="sure"><form method="dialog"><h2></h2><p>Everything it started ends with it. An agent's conversation stays on disk.</p><div id="owns"></div><div class="end"><button value="">Keep</button><button value="yes" class="main">Remove</button></div></form></dialog>
+<dialog id="ps"><h2></h2><p class="err" role="status" hidden></p><ul></ul><div class="end"><button id="psx" class="main">Done</button></div></dialog>
 <dialog id="ac"><h2>Accounts</h2><p class="err" role="alert" hidden></p><div class="cards"></div>
   <form id="acnew"><select name="kind" aria-label="Kind"><option value="claude">Claude login</option><option value="claude key">Claude API key</option><option value="codex">Codex login</option><option value="codex key">Codex API key</option></select><input name="account" placeholder="another account: a name, if you like" aria-label="Name of the new account" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" title="lowercase letters, digits and -"><button>Add</button></form>
   <div class="end"><button id="acx" class="main">Done</button></div></dialog>

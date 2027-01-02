@@ -1,6 +1,6 @@
 //! Talking to keepers: starting one, asking it something, and opening a session in this terminal.
 
-use crate::{agents, spec::*, sys::{self, Conn}};
+use crate::{agents, procs::{self, Proc}, spec::*, sys::{self, Conn}};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, Read, Write}, time::{Duration, Instant},
@@ -43,6 +43,28 @@ fn ask_once(name: &str, q: &Value) -> Res<Value> {
     match v["error"].as_str() { Some(e) => Err(e.into()), None => Ok(v) }
 }
 
+
+/// What runs in a session.
+pub fn procs(id: &str) -> Res<Vec<Proc>> {
+    let v = ask(id, json!({ "op": "procs" })).map_err(older)?;
+    serde_json::from_value(v["processes"].clone()).map_err(|e| e.to_string())
+}
+
+fn older(e: String) -> String { if e != "unknown request" { return e } format!("it runs on an afk from before 0.7.0; `{}` gives it this one", if sys::HANDS_OVER { "afk upgrade" } else { "afk restart" }) }
+
+/// End a process, in whichever session it is: what's said of it, and whether it's gone.
+pub fn kill(pid: i32, force: bool) -> Res<(String, bool)> {
+    let mut other = None;
+    for s in list_brief()?.into_iter().filter(|s| s.pid.is_some()) {
+        match kill_in(&s.id, pid, None, force) { Err(e) if e == procs::NOT_HERE => {} Err(e) if e.starts_with("it runs on an afk") => other = Some(format!("{}: {e}", s.name)), r => return r }
+    }
+    Err(format!("{pid} isn't a process in a session here{}", other.map(|o| format!(", as far as can be seen ({o})")).unwrap_or_default()))
+}
+
+pub fn kill_in(id: &str, pid: i32, started: Option<u64>, force: bool) -> Res<(String, bool)> {
+    let v = ask(id, json!({ "op": "kill", "pid": pid, "started": started, "force": force })).map_err(older)?;
+    Ok((v["said"].as_str().unwrap_or("").into(), v["gone"] == true))
+}
 
 fn status_of(s: Spec, brief: bool) -> Status {
     ask(&s.id, json!({ "op": "status", "brief": brief })).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or(Status {

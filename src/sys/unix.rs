@@ -1,7 +1,7 @@
 //! Linux and macOS.
 
 use super::{Exit, Launch};
-use crate::spec::{config, home, Res};
+use crate::{procs::Use, spec::{config, home, Res}};
 use std::{
     collections::BTreeMap, fs::{self, File, OpenOptions}, io::{self, Read, Write}, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}, process::{CommandExt, ExitStatusExt}}},
     path::{Path, PathBuf}, process::{Command, ExitStatus, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::{Duration, Instant},
@@ -562,12 +562,16 @@ impl Group {
     }
 }
 
+/// The first few of the arguments it was started with.
+pub fn args(pid: i32) -> Option<Vec<String>> { args_to(pid, 3) }
+pub fn args_all(pid: i32) -> Option<Vec<String>> { args_to(pid, 2000).map(|mut a| { while a.last().is_some_and(|l| l.is_empty()) { a.pop(); } a }) }
+
 #[cfg(target_os = "linux")]
-pub fn args(pid: i32) -> Option<Vec<String>> {
-    Some(fs::read(format!("/proc/{pid}/cmdline")).ok()?.split(|b| *b == 0).take(3).map(|b| String::from_utf8_lossy(b).to_string()).collect())
+fn args_to(pid: i32, most: usize) -> Option<Vec<String>> {
+    Some(fs::read(format!("/proc/{pid}/cmdline")).ok()?.split(|b| *b == 0).take(most).map(|b| String::from_utf8_lossy(b).to_string()).collect())
 }
 #[cfg(target_os = "macos")]
-pub fn args(pid: i32) -> Option<Vec<String>> {
+fn args_to(pid: i32, most: usize) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut b = vec![0u8; 1 << 20];
     let mut n = b.len();
@@ -577,7 +581,7 @@ pub fn args(pid: i32) -> Option<Vec<String>> {
     let rest = &b[4..n];
     let at = rest.iter().position(|c| *c == 0)?;
     let at = at + rest[at..].iter().position(|c| *c != 0)?;
-    Some(rest[at..].split(|c| *c == 0).take(count.min(3)).map(|b| String::from_utf8_lossy(b).to_string()).collect())
+    Some(rest[at..].split(|c| *c == 0).take(count.min(most)).map(|b| String::from_utf8_lossy(b).to_string()).collect())
 }
 
 fn under(c: &Path) -> Vec<i32> {
@@ -656,6 +660,72 @@ fn has_env(p: i32, what: &[u8]) -> bool {
 }
 #[cfg(not(target_os = "macos"))]
 fn has_env(p: i32, what: &[u8]) -> bool { fs::read(format!("/proc/{p}/environ")).is_ok_and(|b| b.split(|c| *c == 0).any(|x| x == what)) }
+
+/// A process can be asked to end, and not only killed.
+pub const ASKS: bool = true;
+pub fn end(pids: &[i32], force: bool) {
+    // Killed ones are stopped first, so none starts another meanwhile; one that's stopped has to go on to hear that it's asked.
+    for s in if force { [libc::SIGSTOP, libc::SIGKILL] } else { [libc::SIGTERM, libc::SIGCONT] } { for &p in pids { unsafe { libc::kill(p, s); } } }
+}
+
+/// The system's own around a program, of no interest to who looks.
+pub fn beside(_: &str) -> bool { false }
+
+/// Who started each of these, when, and what it uses. Those that are gone aren't in it.
+#[cfg(target_os = "linux")]
+pub fn usage(pids: &[i32]) -> Vec<Use> {
+    let (tick, page) = unsafe { (libc::sysconf(libc::_SC_CLK_TCK).max(1) as u64, libc::sysconf(libc::_SC_PAGESIZE).max(1) as u64) };
+    let boot: u64 = fs::read_to_string("/proc/stat").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())).unwrap_or(0);
+    pids.iter().filter_map(|&pid| {
+        let s = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Its name comes before these, and may hold anything.
+        let w: Vec<&str> = s[s.rfind(')')? + 1..].split_whitespace().collect();
+        if w.first() == Some(&"Z") { return None }
+        let n = |i: usize| w.get(i).and_then(|x| x.parse::<u64>().ok());
+        Some(Use { pid, parent: n(1)? as i32, started: boot * 1000 + n(19)? * 1000 / tick, cpu: Duration::from_millis((n(11)? + n(12)?) * 1000 / tick), memory: n(21)? * page })
+    }).collect()
+}
+#[cfg(target_os = "macos")]
+pub fn usage(pids: &[i32]) -> Vec<Use> {
+    #[repr(C)]
+    struct Base { numer: u32, denom: u32 }
+    extern "C" { fn mach_timebase_info(b: *mut Base) -> i32; }
+    let mut b = Base { numer: 1, denom: 1 };
+    unsafe { mach_timebase_info(&mut b) };
+    pids.iter().filter_map(|&pid| unsafe {
+        let mut i: libc::proc_taskallinfo = std::mem::zeroed();
+        let n = std::mem::size_of_val(&i) as i32;
+        if libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0, (&mut i as *mut libc::proc_taskallinfo).cast(), n) != n { return None }
+        let t = (i.ptinfo.pti_total_user + i.ptinfo.pti_total_system) as u128 * b.numer as u128 / b.denom.max(1) as u128;
+        Some(Use { pid, parent: i.pbsd.pbi_ppid as i32, started: i.pbsd.pbi_start_tvsec * 1000 + i.pbsd.pbi_start_tvusec / 1000, cpu: Duration::from_nanos(t as u64), memory: i.ptinfo.pti_resident_size })
+    }).collect()
+}
+
+/// The TCP ports these listen on.
+#[cfg(target_os = "linux")]
+pub fn ports(pids: &[i32]) -> Vec<(i32, u16)> {
+    let mut by = BTreeMap::new();
+    for f in ["/proc/self/net/tcp", "/proc/self/net/tcp6"] {
+        for l in fs::read_to_string(f).unwrap_or_default().lines().skip(1) {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            if let (Some(at), Some(&"0A"), Some(inode)) = (w.get(1), w.get(3), w.get(9)) { if let Some(p) = at.rsplit(':').next().and_then(|p| u16::from_str_radix(p, 16).ok()) { by.insert(format!("socket:[{inode}]"), p); } }
+        }
+    }
+    if by.is_empty() { return vec![] }
+    pids.iter().flat_map(|p| open_files(&[*p], Path::new("")).into_iter().filter_map(|f| by.get(f.to_str()?).map(|n| (*p, *n))).collect::<Vec<_>>()).collect()
+}
+#[cfg(not(target_os = "linux"))]
+pub fn ports(pids: &[i32]) -> Vec<(i32, u16)> {
+    let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+    if list.is_empty() { return vec![] }
+    let out = Command::new("/usr/sbin/lsof").args(["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fn", "-p", &list]).stderr(Stdio::null()).output();
+    let (mut v, mut at) = (vec![], 0);
+    for l in out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default().lines() {
+        if let Some(p) = l.strip_prefix('p') { at = p.parse().unwrap_or(0) }
+        else if let Some(n) = l.strip_prefix('n').and_then(|n| n.rsplit(':').next()?.parse().ok()) { v.push((at, n)) }
+    }
+    v
+}
 
 /// The folder a process is in.
 #[cfg(target_os = "linux")]
