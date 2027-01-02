@@ -295,6 +295,10 @@ echo "on $(basename "$C") $how $id $K"; was=$C; while :; do n=$(readlink -f "${C
     check('worktrees of a repo without a checkout can be seen, made and removed','bare/one' in afk('wt') and afk('wt','rm',X+'/one').startswith('removed') and afk('new','shell','bc','--worktree','-C',X)=='bc' and 'Removed' in afk('rm','bc','--worktrees')); afk('rm','ba')
     # programs by their place, jobs left behind, odd surroundings
     open(D+'/run.sh','w').write('#!/bin/sh\necho by-place; sleep 50\n'); os.chmod(D+'/run.sh',0o755); afk('run','rel','-C',D,'--','./run.sh'); check('a program is found from the session\'s folder',until(lambda:'by-place' in afk('screen','rel'))); afk('rm','rel')
+    # the shell's own screen as it was, once one is left
+    afk('new','shell','inner','-d'); O={**os.environ,'AFK_DIR':D+'/o'}; of=lambda *x:subprocess.run([BIN,*x],env=O,capture_output=True,text=True,stdin=subprocess.DEVNULL).stdout.rstrip()
+    of('run','outer','-d','--','env','-u','AFK_SESSION','-u','AFK_ID','AFK_DIR='+D,'sh','-c',f'echo before-1; echo before-2; {BIN} a inner; echo after-it; exec sleep 5000'); until(lambda:'inner' in of('screen','outer').split('\n')[-1]); time.sleep(.3); of('send','outer','--key','ctrl-b','--key','d')
+    until(lambda:'after-it' in of('screen','outer')); l=of('screen','outer'); of('rm','outer'); afk('rm','inner'); check('left again, the shell goes on under what it had on its screen',[x.split(' carries')[0] for x in l.strip().split('\n')]==['before-1','before-2','inner','after-it'] or print(l))
     # what runs in a session, and ending some of it
     open(D+'/w.sh','w').write(f"""{sys.executable} -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); open("{D}/port","w").write(str(s.getsockname()[1])); time.sleep(5001)' &
 (sh -c 'sleep 5002; true' up; true) &

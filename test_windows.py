@@ -141,14 +141,14 @@ def looking():
     # Seen from inside another session, told that it isn't one.
     afk('run', 'in', '-d', '-C', T, '--', 'cmd'); afk('run', 'view', '-d', '-C', T, '--', 'cmd', '/k', 'set AFK_SESSION=')
     check('it is not opened inside itself', 'in afk already' in afk('send', 'in', f'"{BIN}" a in', '--enter') + (time.sleep(2) or screen('in')), screen('in'))
-    afk('send', 'view', f'"{BIN}" a in', '--enter')
+    afk('send', 'view', 'echo be^fore', '--enter'); until(lambda: '\nbefore' in screen('view')); afk('send', 'view', f'"{BIN}" a in', '--enter')
     check('a session opens in a terminal, with tabs under it', until(lambda: 'in' in screen('view').strip().split('\n')[-1] and 'view' in screen('view').strip().split('\n')[-1]), screen('view'))
     afk('send', 'view', 'echo ty^ped', '--enter'); seen('in', '\ntyped', 'what is typed there gets to it'); seen('view', '\ntyped', 'and shows there')
     afk('send', 'view', '--key', 'ctrl-b', '--key', 's'); time.sleep(1); check('the list of sessions comes up', 'type to find' in screen('view'), screen('view')); afk('send', 'view', '--key', 'esc'); time.sleep(.5)
     afk('send', 'view', '--key', 'up', '--enter'); check('arrow keys work', until(lambda: screen('in').count('\ntyped') > 1), screen('in'))
     w = st('view')['cols']; full = ('abcdefghij' * 60)[:w]; afk('send', 'in', f'echo {full}', '--enter')
     check('a row as wide as the window shows its last letter', until(lambda: full in screen('in').split('\n')) and until(lambda: full in screen('view').split('\n'), 5), screen('view'))
-    afk('send', 'view', '--key', 'ctrl-b', '--key', 'd'); seen('view', 'carries on', 'and it is left running'); check('still there', st('in')['state'] == 'running'); afk('rm', 'view')
+    afk('send', 'view', '--key', 'ctrl-b', '--key', 'd'); seen('view', 'carries on', 'and it is left running'); s = screen('view'); check('under what the shell had on its screen', 0 < s.find('\nbefore') < s.find('carries on') and 'a in' in s, s); check('still there', st('in')['state'] == 'running'); afk('rm', 'view')
 
 def ws(port, key, name):
     s = socket.create_connection(('127.0.0.1', port)); s.settimeout(10)

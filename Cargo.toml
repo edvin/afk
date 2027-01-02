@@ -1,6 +1,6 @@
 [package]
 name = "afk"
-version = "0.7.0"
+version = "0.7.1"
 license = "MIT"
 edition = "2021"
 description = "Named terminal sessions for shells and coding agents: each with a keeper of its own"

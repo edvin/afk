@@ -16,9 +16,13 @@ struct Raw { _was: sys::Raw }
 impl Drop for Raw {
     fn drop(&mut self) {
         let mut o = io::stdout();
-        let _ = o.write_all(format!("{RESET}\x1b[?1049l{RESET}").as_bytes()).and_then(|_| o.flush());
+        let _ = o.write_all(format!("{}\x1b[?1049l\x1b[0m", plain()).as_bytes()).and_then(|_| o.flush());
     }
 }
+
+/// Every mode off, on the screen it's in: one of these moves the cursor to the top, which on the shell's own screen would
+/// have what comes next written over what was there.
+fn plain() -> String { RESET.replace("\x1b[?1049l", "") }
 
 // ---- keys ----
 
@@ -255,7 +259,7 @@ pub fn open(name: &str, pick: bool) -> Res<()> {
     if let Some(s) = v.all.iter().find(|s| s.id == id) { v.st = s.clone() }
     v.now(&id);
     if pick { v.mode = Mode::Pick { typed: String::new(), at: v.all.iter().position(|s| s.id == id).unwrap_or(0) } }
-    out(format!("\x1b[?1049h{RESET}\x1b[?1049h\x1b[?7l\x1b[2J").as_bytes());
+    out(format!("\x1b[?1049h{}\x1b[?7l\x1b[2J", plain()).as_bytes());
     let r = v.run(ear, keys);
     drop(raw);
     match r? {
